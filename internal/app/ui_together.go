@@ -297,10 +297,26 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.TextAlign(s.Center), s.Margin(0, 0, 10, 0))
 	})
 
+	when(func() bool { return !t.chat.unsupported }, func() {
+		a.roomChatTabs()
+	})
+	when(func() bool { return t.chat.tab == 1 }, func() {
+		a.roomChatView(ink)
+	}, func() {
+		a.roomQueueView(ink, tick)
+	})
+	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
+		menuLine(ink)
+		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
+	})
+}
+
+func (a *app) roomQueueView(ink paneInk, tick func() int) {
+	t := &a.together
 	// Scroll the variable-length room body so small windows always keep the
 	// header and the leave action visible.
 	ui.ScrollView().Style(
-		s.MaxHeight(func() float32 { return min(max(a.winHeight()-250, 140), 380) }),
+		s.MaxHeight(a.roomBodyHeight),
 		s.Padding(0, 14, 4, 14),
 		s.Gap(2),
 	).Children(func() {
@@ -446,11 +462,6 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 		})
 
 		a.togetherFriends(ink)
-	})
-
-	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
-		menuLine(ink)
-		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
 	})
 }
 

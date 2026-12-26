@@ -11,6 +11,7 @@ import (
 // clicks change desired while the requests for this song run in order.
 type likeEdit struct {
 	track                    music.Track
+	roomHeart                roomHeart
 	confirmed, desired, busy bool
 	positions                map[music.Ref]int
 	timer                    *time.Timer
@@ -44,6 +45,9 @@ func (a *app) editLike(tr *music.Track) {
 		a.likeEdits[id] = e
 	}
 	e.desired = !a.liked[id]
+	if e.desired && (!e.busy || e.confirmed) {
+		e.roomHeart = a.currentRoomHeart(id)
+	}
 	a.applyLike(e, e.desired)
 	a.sendLike(id, e)
 }

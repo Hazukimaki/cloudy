@@ -249,6 +249,47 @@ func (s *MultiSession) Link(ctx context.Context) (string, error) {
 	return s.api.Link(ctx, id, s.me)
 }
 
+// MsgHistory is read-only and independent of the playback operation lock.
+// The viewer comes from the signed-in session, never from a message or UI input.
+func (s *MultiSession) MsgHistory(ctx context.Context, room, cursor string) (music.MultiChatPage, error) {
+	chat, ok := s.api.(music.MultiChat)
+	if !ok || s.me == "" {
+		return music.MultiChatPage{}, music.ErrUnsupported
+	}
+	s.mu.Lock()
+	gen, current := s.gen, s.room.ID
+	s.mu.Unlock()
+	if room == "" || room != current {
+		return music.MultiChatPage{}, ErrEnded
+	}
+	page, err := chat.MsgHistory(ctx, room, cursor, s.me)
+	if s.checkGen(gen) != nil {
+		return music.MultiChatPage{}, ErrEnded
+	}
+	return page, err
+}
+
+// RedHeart is a best-effort activity, not a playback command. Recheck the
+// entry after any heartbeat or switch ahead of us. Neither a refusal nor a
+// late snapshot should change playback, polling backoff or the personal save.
+func (s *MultiSession) RedHeart(ctx context.Context, stop <-chan struct{}, room, song, biz string) bool {
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.mu.Lock()
+	current := room != "" && room == s.room.ID && song == s.playSong && biz != "" && biz == s.playBizID
+	s.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return false
+	default:
+	}
+	res, err := s.api.Operate(ctx, room, music.MultiSongOp{Type: music.MultiOpRedHeart, Song: song, BizID: biz})
+	return err == nil && res.OK
+}
+
 // Operate performs a song operation in the current room.
 // Any updated playback snapshot returned by the server is applied immediately.
 func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*MultiFollow, string, error) {
