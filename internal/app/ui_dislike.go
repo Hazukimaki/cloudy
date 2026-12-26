@@ -50,7 +50,7 @@ func (a *app) dislikeDaily(song music.Track) {
 	if at < 0 {
 		return
 	}
-	if cur := a.pl.Current(); cur != nil && cur.Ref() == song.Ref() {
+	if cur := a.pl.Current(); !a.inMultiTogether() && cur != nil && cur.Ref() == song.Ref() {
 		a.pl.Next()
 	}
 	a.daily = slices.Delete(slices.Clone(a.daily), at, at+1)

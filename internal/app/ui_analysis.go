@@ -651,9 +651,9 @@ func (a *app) analysisView(tr func() *music.Track, accent func() style.Color, ca
 		transport := ui.Row().Key("an-transport").Style(style.Position(style.Absolute), style.Left(S(anTextX-8)), style.Top(S(anInfoY+262)-icon), style.Height(2*icon),
 			style.Gap(S(2)), style.Align(style.Center), ui.LiveOpacity(func() float32 { return 1 - npCalmFade(calm()) }))
 		transport.Children(func() {
-			iconButton(iconPrev, icon*0.85, white.Alpha(0.85), "上一首").Key("an-prev").OnClick(pl.Prev)
+			iconButton(iconPrev, icon*0.85, white.Alpha(0.85), "上一首").Key("an-prev").OnClick(a.controlPrev)
 			playButton(pl.Playing, icon*1.15, white).Key("an-play").OnClick(pl.TogglePlay)
-			iconButton(iconNext, icon*0.85, white.Alpha(0.85), "下一首").Key("an-next").OnClick(pl.Next)
+			iconButton(iconNext, icon*0.85, white.Alpha(0.85), "下一首").Key("an-next").OnClick(a.controlNext)
 		})
 		calmed := now(calm)
 		ui.Effect(func() { transport.PassThrough(npCalmFade(calmed()) > 0.5) })

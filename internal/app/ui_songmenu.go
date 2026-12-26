@@ -279,6 +279,10 @@ func (a *app) compactPlayerActions(tr *music.Track) []menuAction {
 	var modes []menuAction
 	for _, mode := range []player.PlayMode{player.ModeOrder, player.ModeLoop, player.ModeOne, player.ModeShuffle} {
 		modes = append(modes, menuAction{label: mode.Name(), icon: modeIcon(mode), checked: a.pl.Mode() == mode, do: func() {
+			if a.inMultiTogether() {
+				a.controlCycleMode()
+				return
+			}
 			a.pl.SetMode(mode)
 			a.say("mode", mode.Name())
 		}})
@@ -287,6 +291,9 @@ func (a *app) compactPlayerActions(tr *music.Track) []menuAction {
 		{label: "播放模式", icon: modeIcon(a.pl.Mode()), note: a.pl.Mode().Name(), sub: [][]menuAction{modes}},
 		{label: "桌面歌词", icon: iconSubtitles, checked: a.settings.DeskLyrics, do: a.toggleDeskLyrics},
 		{label: "迷你窗口", icon: iconMiniWin, do: a.showMini},
+	}
+	if a.inMultiTogether() {
+		actions = actions[1:] // The room, not the player, sets the order.
 	}
 	// Signed in, the song actions already have the playlist submenu.
 	if a.profile == nil && listable(tr) {

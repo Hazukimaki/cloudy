@@ -229,7 +229,7 @@ func (a *app) trashFM() {
 		return
 	}
 	id, roaming := accountTrackID(*tr), isRoam(a.pl.Radio())
-	a.pl.Next()
+	a.controlNext()
 	if !roaming && id != "" {
 		go accountRadio(func(ctx context.Context, r music.Radio) error { return r.Trash(ctx, id) })
 	}
@@ -495,7 +495,7 @@ func (a *app) fmSong(tr func() *music.Track) {
 			s.Background(white), s.TextColor(s.Hex("#1d1d1f")), s.Hover(s.Scale(1.05)), s.Pressed(s.Scale(0.92)),
 			ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy})).
 			Children(func() { nPlayPause(now(pl.Playing), just(float32(22))) })
-		iconButton(iconNext, 20, white.Alpha(0.8), "下一首").OnClick(pl.Next)
+		iconButton(iconNext, 20, white.Alpha(0.8), "下一首").OnClick(a.controlNext)
 	})
 }
 

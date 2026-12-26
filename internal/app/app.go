@@ -550,6 +550,7 @@ func Run() error {
 			a.art.disk = newArtDisk(dir, int64(a.settings.OtherCacheMB)<<20)
 		}
 		a.pl = player.New(a.post)
+		a.pl.HandleMedia = a.togetherMultiMedia
 		a.pl.Media = sources
 		a.pl.ForPlayback = plugin.ForPlayback
 		a.pl.PluginCover = pluginCover

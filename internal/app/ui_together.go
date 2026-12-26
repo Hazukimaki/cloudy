@@ -235,22 +235,28 @@ func (a *app) togetherMultiSeats(ink paneInk) {
 	t := &a.together
 	ui.Row().Style(s.Padding(22, 0, 10, 0), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
 		a.avatar(a.myImage, 42, ink.hover)
-		by(func() int { return len(a.togetherMultiPeers()) }, func(n int) {
-			if n == 0 {
+		type seats struct {
+			peers        [3]music.User
+			shown, extra int
+		}
+		by(func() seats {
+			var visible seats
+			visible.shown = copy(visible.peers[:], a.togetherMultiPeers())
+			visible.extra = max(t.mroom.OnlineCount-1-visible.shown, 0)
+			return visible
+		}, func(visible seats) {
+			if visible.shown == 0 {
 				ui.Box().Style(square(42), s.Radius(999), s.Margin(0, 0, 0, 12), s.BorderWidth(1.5), s.BorderColor(ink.faint), centered, s.Shrink(0)).Children(func() {
 					ui.Icon(iconPlus).Style(square(16), s.TextColor(ink.faint))
 				})
 				return
 			}
-			peers := a.togetherMultiPeers()
-			shown := min(len(peers), 3)
-			for i := 0; i < shown; i++ {
-				u := peers[i]
+			for _, u := range visible.peers[:visible.shown] {
 				ui.Box().Style(square(45), s.Radius(999), s.Margin(0, 0, 0, -11), s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
 					a.avatar(just(u.ImageURL), 42, ink.hover)
 				})
 			}
-			if extra := max(t.mroom.OnlineCount-1-shown, 0); extra > 0 {
+			if extra := visible.extra; extra > 0 {
 				ui.Box().Style(square(42), s.Radius(999), s.Margin(0, 0, 0, -10), s.Background(ink.hover),
 					s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
 					ui.Text(fmt.Sprintf("+%d", extra)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted))
@@ -356,31 +362,40 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 				return "仅房主可切歌"
 			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
 		})
-		ui.For(now(func() []music.MultiRoomSong {
-			if len(t.mqueue) > 5 {
-				return t.mqueue[:5]
+		const rowHeight = 40
+		ui.ScrollView().Style(s.Height(now(func() float32 {
+			// Reserve room for the invite rows, pause banner and leave action.
+			space := a.winHeight() - 375
+			if n := len(t.friends); n > 0 {
+				space -= float32(30 + n*46)
 			}
-			return t.mqueue
-		}), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
-			ui.Row().Style(s.Height(40), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-					ui.Text(now(func() string {
-						name, _ := a.togetherMultiTrackName(ms.Song)
-						return name
-					})).Style(s.FontSize(12.5), s.SingleLine(true))
-					when(func() bool {
-						_, artist := a.togetherMultiTrackName(ms.Song)
-						return artist != ""
-					}, func() {
+			if t.mlocalPaused {
+				space -= 48
+			}
+			rows := min(5, len(t.mqueue), max(1, int(space/rowHeight)))
+			return float32(rows * rowHeight)
+		})), s.Shrink(0)).Children(func() {
+			ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
+				ui.Row().Style(s.Height(rowHeight), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 						ui.Text(now(func() string {
+							name, _ := a.togetherMultiTrackName(ms.Song)
+							return name
+						})).Style(s.FontSize(12.5), s.SingleLine(true))
+						when(func() bool {
 							_, artist := a.togetherMultiTrackName(ms.Song)
-							return artist
-						})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
+							return artist != ""
+						}, func() {
+							ui.Text(now(func() string {
+								_, artist := a.togetherMultiTrackName(ms.Song)
+								return artist
+							})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
+						})
 					})
-				})
-				when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
-					by(func() bool { return t.busy != "" }, func(busy bool) {
-						settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
+					when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
+						by(func() bool { return t.busy != "" }, func(busy bool) {
+							settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
+						})
 					})
 				})
 			})

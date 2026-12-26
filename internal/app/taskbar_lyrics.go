@@ -515,9 +515,9 @@ func (a *app) tbButtons(l *live, ink func() s.Color, shown *ui.Animated, left *u
 		})).Children(func() {
 		size := s.Of(s.Width(tbButton), s.Height(tbButton))
 		a.nLikeButton(l, a.pl.Current, just(float32(16)), ink, just(s.Hex("#ff3b43"))).Style(size)
-		a.nIconButton(just(iconPrev), just(float32(16)), ink, says("上一首"), a.did(a.pl.Prev)).Style(size)
+		a.nIconButton(just(iconPrev), just(float32(16)), ink, says("上一首"), a.did(a.controlPrev)).Style(size)
 		a.nPlayButton(l, just(float32(18)), ink).Style(size)
-		a.nIconButton(just(iconNext), just(float32(16)), ink, says("下一首"), a.did(a.pl.Next)).Style(size)
+		a.nIconButton(just(iconNext), just(float32(16)), ink, says("下一首"), a.did(a.controlNext)).Style(size)
 	})
 }
 

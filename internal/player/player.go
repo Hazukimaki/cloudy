@@ -60,6 +60,8 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+	// HandleMedia may consume a system transport command before local playback acts on it.
+	HandleMedia func(mygo.MediaCommand, time.Duration) bool
 	// StopAfterSong pauses as the song playing ends, once, rather than
 	// going on; SongStopped, if set, hears that it did.
 	StopAfterSong bool
@@ -200,7 +202,12 @@ func New(post func(func())) *Player {
 	// so that volume, pause and seek are heard sooner (#38).
 	audio.SetLatency(audio.LatencyPlayback)
 	// The media keys, and the controls of Control Center.
-	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
+	mygo.NowPlaying.OnCommand(p.mediaCommand)
+	return p
+}
+
+func (p *Player) mediaCommand(cmd mygo.MediaCommand, pos time.Duration) {
+	if p.HandleMedia == nil || !p.HandleMedia(cmd, pos) {
 		switch cmd {
 		case mygo.MediaPlay, mygo.MediaPause:
 			if (cmd == mygo.MediaPlay) != p.playing {
@@ -213,9 +220,8 @@ func New(post func(func())) *Player {
 		case mygo.MediaSeek:
 			p.Seek(pos)
 		}
-		p.post(func() {})
-	})
-	return p
+	}
+	p.post(func() {})
 }
 
 // Cover returns the cover image of the track playing, as fetched (JPEG or
