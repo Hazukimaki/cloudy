@@ -81,6 +81,9 @@ func run(root, repo, pluginRepo, version, pubKeyB64, privKeyB64 string, skipVeri
 	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "ui_source_setup.go"), "netEaseRepo", pluginRepo); err != nil {
 		return err
 	}
+	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "updatesource.go"), "releasesURL", "https://github.com/"+repo+"/releases/"); err != nil {
+		return err
+	}
 	if !skipVerify {
 		if err := verifyBundled(root, ed25519.PublicKey(pubBytes)); err != nil {
 			return err

@@ -1,6 +1,6 @@
 # 自用 Fork 发布与上游同步指南（方案 A）
 
-本仓库保持上游的 `mygo.json`、`internal/plugin/release.go`、`internal/app/ui_source_setup.go`、`internal/app/bundled/*` 和 `.github/workflows/release.yml` 原样不变，通过独立插件仓库 `alkali210/cloudy-netease` + 构建期脚本 `scripts/fork-prepare` + 独立工作流 `.github/workflows/fork-release.yml` 实现：
+本仓库保持上游的 `mygo.json`、`internal/plugin/release.go`、`internal/app/ui_source_setup.go`、`internal/app/updatesource.go`、`internal/app/bundled/*` 和 `.github/workflows/release.yml` 原样不变，通过独立插件仓库 `alkali210/cloudy-netease` + 构建期脚本 `scripts/fork-prepare` + 独立工作流 `.github/workflows/fork-release.yml` 实现：
 
 - **开箱即用**：内置多人一起听版网易云插件（带签名），无需手工装插件或环境变量；
 - **防上游覆盖**：应用更新与插件自动更新均指向你自己的仓库与 Ed25519 公钥；

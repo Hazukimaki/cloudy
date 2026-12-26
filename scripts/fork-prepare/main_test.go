@@ -35,6 +35,7 @@ func TestForkPreparePatchesAndVerifies(t *testing.T) {
 	mustWrite("mygo.json", []byte(`{"name":"Cloudy","version":"1.5.5","updates":{"publicKey":"old","github":"nya-owo/cloudy"}}`+"\n"))
 	mustWrite("internal/plugin/release.go", []byte("package plugin\nvar publicKey = \"old\"\n"))
 	mustWrite("internal/app/ui_source_setup.go", []byte("package app\nconst netEaseRepo = \"nya-owo/cloudy-netease\"\n"))
+	mustWrite("internal/app/updatesource.go", []byte("package app\nconst releasesURL = \"https://github.com/nya-owo/cloudy/releases/\"\n"))
 	archive := []byte("fake-zip-payload")
 	mustWrite("internal/app/bundled/netease.zip", archive)
 	mustWrite("internal/app/bundled/netease.sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, archive))+"\n"))
@@ -67,6 +68,10 @@ func TestForkPreparePatchesAndVerifies(t *testing.T) {
 	setupGo, _ := os.ReadFile(filepath.Join(dir, "internal/app/ui_source_setup.go"))
 	if !strings.Contains(string(setupGo), `const netEaseRepo = "alkali210/cloudy-netease"`) {
 		t.Fatalf("ui_source_setup.go not patched: %s", setupGo)
+	}
+	updateGo, _ := os.ReadFile(filepath.Join(dir, "internal/app/updatesource.go"))
+	if !strings.Contains(string(updateGo), `const releasesURL = "https://github.com/alkali210/cloudy/releases/"`) {
+		t.Fatalf("updatesource.go not patched: %s", updateGo)
 	}
 
 	// Tampered bundled zip must be rejected.

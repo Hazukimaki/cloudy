@@ -121,11 +121,21 @@ jobs:
             mv CHANGELOG.md.new CHANGELOG.md
           fi
 
-      - name: Verify bundled plugin signature and installation
+      - name: Verify bundled plugin signature, update feed, and installation
         run: |
-          go test ./scripts/fork-prepare/...
-          go test ./internal/plugin -run "TestPublicKeyMatchesConfig|TestBundled"
-          go test ./internal/app -run TestBundledNetEase
+          set -euo pipefail
+          run_test() {
+            local out
+            out="$(go test -v "$@" 2>&1)"
+            echo "$out"
+            if echo "$out" | grep -q "no tests to run"; then
+              echo "::error::go test matched no tests for: $*"
+              exit 1
+            fi
+          }
+          run_test ./scripts/fork-prepare/...
+          run_test ./internal/plugin -run '^TestSignature$'
+          run_test ./internal/app -run '^(TestBundledNetEase|TestUpdateFeedTakesTheNewer)'
 
       - name: Install NSIS and zip
         run: |
@@ -173,7 +183,18 @@ jobs:
             jq --arg url "$base/$(basename "$archive")" --arg base "$base" \
               '.url = $url | .deltas = [.deltas[]? | .url = $base + "/" + (.url | split("/") | last)]' \
               "$manifest" > "release-assets/update-${target}.json"
-            jq -e --arg v "$version" '.version == $v and .signature != "" and .size > 0' "release-assets/update-${target}.json"
+            jq -e --arg v "$version" --arg base "$base/" '
+              .version == $v
+              and (.url | startswith($base))
+              and (.signature | type == "string" and length > 0)
+              and (.signature2 | type == "string" and length > 0)
+              and (.size > 0)
+              and ([.deltas[]? | (
+                (.url | startswith($base))
+                and (.signature | type == "string" and length > 0)
+                and (.signature2 | type == "string" and length > 0)
+              )] | all)
+            ' "release-assets/update-${target}.json"
 
             # Repack the update tar.gz into a ready-to-run Windows portable ZIP.
             work="$(mktemp -d)"
