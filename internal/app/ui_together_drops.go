@@ -42,7 +42,7 @@ const (
 func (a *app) stepTogetherDrops(p painter, st *scrubState, r ui.Rect, head float32, dur float64) (float32, bool) {
 	t := &a.together
 	d := &st.drops
-	if !t.in || r.W <= 0 {
+	if !t.in || t.multi || r.W <= 0 {
 		d.set = false
 		return head, false
 	}

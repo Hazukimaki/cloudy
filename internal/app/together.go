@@ -25,13 +25,23 @@ import (
 type togetherState struct {
 	invite *roomInvite
 	s      *together.Session
+	ms     *together.MultiSession
 	gen    int // counts rooms and accounts: what an older one answers is dropped
 
-	in   bool
-	room together.Room
-	busy string // "create", "join", "invite" or "leave" while on its way
-	stop chan struct{}
-	sent chan togetherReport // what the listener did here, to tell the room
+	in    bool
+	multi bool // true when in a multi-person room (ms / mroom)
+	room  together.Room
+	mroom together.MultiRoom
+	busy  string // "create", "join", "invite", "op" or "leave" while on its way
+	stop  chan struct{}
+	sent  chan togetherReport // what the listener did here, to tell the room
+
+	// Multi-person room playback & queue snapshot.
+	mcur         music.MultiRoomSong
+	mqueue       []music.MultiRoomSong
+	mtracks      map[string]music.Track
+	mlocalPaused bool
+	createMode   int // 0 = two-person, 1 = multi-person in the start panel
 
 	// unstable is whether the room stopped answering for a while.
 	unstable bool
@@ -114,21 +124,34 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 	a.togetherStop()
 	t.gen++
 	*t = togetherState{gen: t.gen}
-	if prof == nil || isolatedProfile || accountExtensions().Together == nil {
+	if prof == nil || isolatedProfile || (accountExtensions().Together == nil && accountExtensions().MultiTogether == nil) {
 		return
 	}
-	t.s = newTogetherSession(prof.ID)
-	gen, s := t.gen, t.s
+	if accountExtensions().Together != nil {
+		t.s = newTogetherSession(prof.ID)
+	}
+	t.ms = newMultiTogetherSession(prof.ID)
+	gen, s, ms := t.gen, t.s, t.ms
 	go func() {
-		room, ok, _ := s.Restore()
-		if !ok {
-			return
-		}
-		a.post(func() {
-			if gen == a.together.gen && !a.together.in {
-				a.togetherEnter(room, true)
+		if s != nil {
+			if room, ok, _ := s.Restore(); ok {
+				a.post(func() {
+					if gen == a.together.gen && !a.together.in {
+						a.togetherEnter(room, true)
+					}
+				})
+				return
 			}
-		})
+		}
+		if ms != nil {
+			if mroom, mfollow, ok, _ := ms.Restore(); ok {
+				a.post(func() {
+					if gen == a.together.gen && !a.together.in {
+						a.togetherMultiEnter(mroom, mfollow, true)
+					}
+				})
+			}
+		}
 	}()
 }
 
@@ -313,8 +336,13 @@ type roomInvite struct {
 
 func (a *app) currentInvite(r *roomInvite) bool {
 	t := &a.together
-	return r != nil && t.in && t.invite == r && t.gen == r.gen && t.room.ID == r.room &&
-		a.profile != nil && a.profile.ID == r.user && t.told.song == r.song
+	if r == nil || !t.in || t.invite != r || t.gen != r.gen || a.profile == nil || a.profile.ID != r.user {
+		return false
+	}
+	if t.multi {
+		return t.mroom.ID == r.room
+	}
+	return t.room.ID == r.room && t.told.song == r.song
 }
 
 // A click while the link is loading shares the pending request.
@@ -332,6 +360,21 @@ func (a *app) togetherLink(copyNow bool) string {
 			}
 		}
 		return r.link
+	}
+	if t.multi {
+		ms := t.ms
+		if ms == nil {
+			return ""
+		}
+		r := &roomInvite{gen: t.gen, room: t.mroom.ID, user: a.profile.ID, copy: copyNow}
+		t.invite = r
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			link, err := ms.Link(ctx)
+			a.post(func() { a.togetherLinkReady(r, link, err) })
+		}()
+		return ""
 	}
 	group := accountExtensions().Together
 	if group == nil {
@@ -382,7 +425,15 @@ func (a *app) togetherInvite(user string) {
 		return
 	}
 	if !t.in {
-		a.togetherCreate(t.song, user)
+		if t.createMode == 1 && a.hasMultiTogether() {
+			a.togetherMultiCreate(t.song, user)
+		} else {
+			a.togetherCreate(t.song, user)
+		}
+		return
+	}
+	if t.multi {
+		a.togetherMultiInvite(user)
 		return
 	}
 	t.busy = "invite"
@@ -407,7 +458,7 @@ func (a *app) togetherInvite(user string) {
 // togetherJoin comes into the room a shared link asks the listener to.
 func (a *app) togetherJoin(text string) {
 	t := &a.together
-	if t.s == nil || t.busy != "" || t.in {
+	if (t.s == nil && t.ms == nil) || t.busy != "" || t.in {
 		return
 	}
 	link := togetherCandidate(text)
@@ -415,8 +466,16 @@ func (a *app) togetherJoin(text string) {
 		a.say("together", "请粘贴有效的一起听邀请链接")
 		return
 	}
+	if isMultiTogetherLink(link) && t.ms != nil {
+		a.togetherMultiJoin(link)
+		return
+	}
+	if t.s == nil {
+		a.togetherMultiJoin(link)
+		return
+	}
 	t.busy = "join"
-	gen, s := t.gen, t.s
+	gen, s, ms := t.gen, t.s, t.ms
 	go func() {
 		room, err := s.Join(link)
 		a.post(func() {
@@ -425,8 +484,10 @@ func (a *app) togetherJoin(text string) {
 			}
 			a.together.busy = ""
 			switch {
+			case errors.Is(err, music.ErrMultiRoom) && ms != nil:
+				a.togetherMultiJoin(link)
 			case errors.Is(err, music.ErrMultiRoom):
-				a.say("together", "这是多人房间的链接，Cloudy 只能加入两个人的一起听")
+				a.say("together", "这是多人房间的链接，当前插件只支持两人一起听")
 			case err != nil && room.ID == "":
 				a.say("together", "加入失败：链接可能已经过期，请对方重新发一次")
 			default:
@@ -460,13 +521,27 @@ func togetherCandidate(text string) string {
 			}
 		case "st.music.163.com":
 			path := strings.TrimSuffix(u.Path, "/")
-			if path != "/listen-together/share" && path != "/listen-together/multishare" {
-				continue
-			}
 			q := u.Query()
-			if togetherRoomID.MatchString(q.Get("roomId")) && togetherInviterID.MatchString(q.Get("inviterId")) {
-				u.RawQuery = url.Values{"roomId": {q.Get("roomId")}, "inviterId": {q.Get("inviterId")}}.Encode()
-				return u.String()
+			switch path {
+			case "/listen-together/share":
+				if togetherRoomID.MatchString(q.Get("roomId")) && togetherInviterID.MatchString(q.Get("inviterId")) {
+					u.RawQuery = url.Values{"roomId": {q.Get("roomId")}, "inviterId": {q.Get("inviterId")}}.Encode()
+					return u.String()
+				}
+			case "/listen-together/multishare", "/listen-together/multishare/index.html":
+				if togetherRoomID.MatchString(q.Get("roomId")) {
+					vals := url.Values{"roomId": {q.Get("roomId")}}
+					if inv := q.Get("inviterUid"); togetherInviterID.MatchString(inv) {
+						vals.Set("inviterUid", inv)
+					} else if inv := q.Get("inviterId"); togetherInviterID.MatchString(inv) {
+						vals.Set("inviterUid", inv)
+					}
+					if flt := q.Get("isFLT"); flt == "true" || flt == "false" {
+						vals.Set("isFLT", flt)
+					}
+					u.RawQuery = vals.Encode()
+					return u.String()
+				}
 			}
 		}
 	}
@@ -478,6 +553,10 @@ func togetherCandidate(text string) string {
 func (a *app) togetherLeave() {
 	t := &a.together
 	if !t.in || t.busy == "leave" {
+		return
+	}
+	if t.multi {
+		a.togetherMultiLeave()
 		return
 	}
 	t.busy = "leave"
@@ -533,7 +612,8 @@ func (a *app) togetherTally(left bool) togetherEnd {
 func (a *app) togetherLeft(end togetherEnd) {
 	t := &a.together
 	a.togetherStop()
-	t.in, t.room, t.open, t.unstable = false, together.Room{}, false, false
+	t.in, t.multi, t.room, t.mroom, t.open, t.unstable = false, false, together.Room{}, together.MultiRoom{}, false, false
+	t.mcur, t.mqueue, t.mtracks, t.mlocalPaused = music.MultiRoomSong{}, nil, nil, false
 	t.told, t.them = togetherTold{}, togetherTold{}
 	t.toldTrack, t.opening, t.localOnly = nil, false, false
 	t.invited = nil
@@ -843,7 +923,20 @@ func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fre
 // another list. What the room asked for is what it was told already.
 func (a *app) togetherNoteLocal() {
 	t := &a.together
-	if !t.in || t.sent == nil || t.applying {
+	if !t.in || t.applying {
+		return
+	}
+	if t.multi {
+		playing := a.pl.Playing()
+		if !playing && !t.mlocalPaused {
+			t.mlocalPaused = true
+			a.redraw()
+		} else if playing && t.mlocalPaused {
+			a.togetherMultiResumeSync()
+		}
+		return
+	}
+	if t.sent == nil {
 		return
 	}
 	l := a.togetherLocal()
@@ -926,7 +1019,7 @@ func (a *app) openTogether(tr *music.Track) {
 		a.openLogin()
 		return
 	}
-	if t.s == nil {
+	if t.s == nil && t.ms == nil {
 		return
 	}
 	t.open, t.song, t.pasting, t.link = true, tr, false, ""

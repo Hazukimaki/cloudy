@@ -33,7 +33,7 @@ func TestNewErrorCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for code, want := range map[string]error{"rateLimited": music.ErrRateLimited, "sendRejected": music.ErrSendRejected,
-		"roomEnded": music.ErrRoomEnded, "multiRoom": music.ErrMultiRoom, "cloudFull": music.ErrCloudFull} {
+		"roomEnded": music.ErrRoomEnded, "multiRoom": music.ErrMultiRoom, "followRoom": music.ErrFollowRoom, "cloudFull": music.ErrCloudFull} {
 		if _, err := p.Lyrics(t.Context(), code); err != want {
 			t.Errorf("%s: %v", code, err)
 		}
@@ -79,13 +79,54 @@ export const cloudy = {
     replace: ({room, list}) => note("replace", {room, list}),
     end: () => ({songs: 1, seconds: 2, allSongs: 3, allSeconds: 4}),
   },
+  multiTogether: {
+    status: () => ({
+      status: "RECONNECT_SUCCESS",
+      nextAddMs: 1500,
+      onlineSeconds: 42,
+      room: {
+        id: "mr1",
+        creator: "1",
+        type: "MULTI_MATCH_SONG",
+        onlineCount: 2,
+        users: [{id: "1", name: "Me"}, {id: "2", name: "Friend"}],
+        statusText: "正在一起听",
+        permission: {addSong: true, switchSong: true, topSong: true},
+      },
+      playback: {
+        play: {song: "10", bizId: "b10", rcmdUid: "1"},
+        next: [{song: "20", bizId: "b20", rcmdUid: "2"}],
+        playedMs: 5000,
+        durationMs: 180000,
+        version: 3,
+      },
+    }),
+    create: ({song, nextSongs, playedMs, invite}) => ({
+      room: {id: "mr-new", creator: "1", onlineCount: 1, users: [{id: "1", name: "Me"}], permission: {addSong: true, switchSong: true, topSong: true}},
+      playback: {play: {song, bizId: "b1"}, next: (nextSongs ?? []).map((s, i) => ({song: s, bizId: "n" + i})), playedMs, version: 1},
+      status: invite?.join(",") ?? "",
+    }),
+    parse: ({text}) => ({room: text, inviter: "2", follow: text === "flt"}),
+    link: ({room, inviter}) => "https://st.music.163.com/listen-together/multishare/?roomId=" + room + "&inviterUid=" + inviter + "&isFLT=false",
+    join: ({room, inviter}) => ({room: {id: room, creator: inviter, onlineCount: 2, users: [{id: inviter, name: "Host"}]}, playback: {play: {song: "10", bizId: "b10"}, version: 2}}),
+    invite: ({room, users}) => note("multiInvite", {room, users}),
+    heartbeat: ({room}) => {
+      if (room === "gone") throw {code: "roomEnded", message: ""};
+      return {nextMs: 30000, onlineSeconds: 60, playback: {play: {song: "10", bizId: "b10"}, playedMs: 8000, version: 4}};
+    },
+    operate: ({room, op}) => {
+      note("multiOperate", {room, op});
+      return {ok: true, message: "ok", bizId: "b99", nextAddMs: 2000, playback: {play: {song: op.song, bizId: "b99"}, version: 5}};
+    },
+    leave: ({room}) => note("multiLeave", {room}),
+  },
 };
 export function suggest() { return seen }
 export function signOut() {}
 `
 
 func groupsPlugin(t *testing.T, h Host) *Plugin {
-	dir, data := write(t, `{"id":"groups","cloudy":{"api":1,"extensions":{"membership":1,"messages":1,"together":1},"services":["emit"]}}`, groupsScript)
+	dir, data := write(t, `{"id":"groups","cloudy":{"api":1,"extensions":{"membership":1,"messages":1,"together":1,"multiTogether":1},"services":["emit"]}}`, groupsScript)
 	p, err := Load(dir, data, h)
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +248,91 @@ func TestTogetherGroup(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(seen, want) {
 		t.Fatalf("%v %v", seen, err)
+	}
+}
+
+// Each multiTogether call reaches cloudy.multiTogether with its arguments, and back.
+func TestMultiTogetherGroup(t *testing.T) {
+	p := groupsPlugin(t, Host{})
+	m, ctx := p.Ext().MultiTogether, t.Context()
+	if m == nil {
+		t.Fatal("missing MultiTogether extension")
+	}
+	st, err := m.Status(ctx)
+	if err != nil || st.Room == nil || st.Room.ID != "mr1" || st.Room.OnlineCount != 2 || !st.Room.Permission.AddSong ||
+		st.Playback == nil || st.Playback.Play == nil || st.Playback.Play.Song != "10" || len(st.Playback.Next) != 1 {
+		t.Fatal(st, err)
+	}
+	created, err := m.Create(ctx, "100", []string{"200"}, 1234, []string{"2", "3"})
+	if err != nil || created.Room == nil || created.Room.ID != "mr-new" || created.Status != "2,3" ||
+		created.Playback == nil || created.Playback.PlayedMS != 1234 || len(created.Playback.Next) != 1 {
+		t.Fatal(created, err)
+	}
+	inv, err := m.Parse(ctx, "flt")
+	if err != nil || inv.Room != "flt" || inv.Inviter != "2" || !inv.Follow {
+		t.Fatal(inv, err)
+	}
+	link, err := m.Link(ctx, "mr1", "2")
+	if err != nil || !strings.Contains(link, "roomId=mr1&inviterUid=2&isFLT=false") {
+		t.Fatal(link, err)
+	}
+	joined, err := m.Join(ctx, "mr1", "2")
+	if err != nil || joined.Room == nil || joined.Room.ID != "mr1" {
+		t.Fatal(joined, err)
+	}
+	if err = m.Invite(ctx, "mr1", []string{"3", "4"}); err != nil {
+		t.Fatal(err)
+	}
+	beat, err := m.Heartbeat(ctx, "mr1")
+	if err != nil || beat.NextMS != 30000 || beat.Playback == nil || beat.Playback.PlayedMS != 8000 {
+		t.Fatal(beat, err)
+	}
+	if _, err = m.Heartbeat(ctx, "gone"); err != music.ErrRoomEnded {
+		t.Fatal(err)
+	}
+	opRes, err := m.Operate(ctx, "mr1", music.MultiSongOp{Type: music.MultiOpAdd, Song: "300"})
+	if err != nil || !opRes.OK || opRes.BizID != "b99" || opRes.Playback == nil || opRes.Playback.Version != 5 {
+		t.Fatal(opRes, err)
+	}
+	if err = m.Leave(ctx, "mr1"); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := p.Suggest(ctx, "")
+	want := []string{
+		`multiInvite {"room":"mr1","users":["3","4"]}`,
+		`multiOperate {"room":"mr1","op":{"type":"ADD","song":"300"}}`,
+		`multiLeave {"room":"mr1"}`,
+	}
+	if err != nil || !slices.Equal(seen, want) {
+		t.Fatalf("%v %v", seen, err)
+	}
+}
+
+// The standalone dev NetEase multi-together plugin compiles and parses multi links.
+func TestDevNetEaseMultiPlugin(t *testing.T) {
+	dir := filepath.Join("..", "..", "dev", "cloudy-netease-multi")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {
+		t.Skip("dev/cloudy-netease-multi absent")
+	}
+	p, err := Load(dir, t.TempDir(), Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	m := p.Ext().MultiTogether
+	if m == nil {
+		t.Fatal("dev NetEase plugin missing MultiTogether extension")
+	}
+	link, err := m.Link(t.Context(), "room_abc-1", "12345")
+	if err != nil || link != "https://st.music.163.com/listen-together/multishare/?roomId=room_abc-1&inviterUid=12345&isFLT=false" {
+		t.Fatalf("link=%q err=%v", link, err)
+	}
+	inv, err := m.Parse(t.Context(), "一起来听 "+link)
+	if err != nil || inv.Room != "room_abc-1" || inv.Inviter != "12345" || inv.Follow {
+		t.Fatalf("parse=%+v err=%v", inv, err)
+	}
+	if _, err := m.Parse(t.Context(), "https://st.music.163.com/listen-together/multishare/?roomId=room_abc-1&inviterUid=12345&isFLT=true"); err != music.ErrFollowRoom {
+		t.Fatalf("follow link: got %v, want ErrFollowRoom", err)
 	}
 }
 

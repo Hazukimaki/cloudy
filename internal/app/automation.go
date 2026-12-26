@@ -251,8 +251,10 @@ type automationState struct {
 
 // automationTogether is a 一起听 room as app_state shows it.
 type automationTogether struct {
-	Room      automationRef `json:"room"`
-	Connected bool          `json:"connected"`
+	Room        automationRef `json:"room"`
+	Multi       bool          `json:"multi,omitempty"`
+	OnlineCount int           `json:"online_count,omitempty"`
+	Connected   bool          `json:"connected"`
 	Partner   string        `json:"partner,omitempty"`
 	Unstable  bool          `json:"unstable,omitempty"`
 	PanelOpen bool          `json:"panel_open,omitempty"`
@@ -732,7 +734,11 @@ func (a *app) automationTogether(req automationRequest) error {
 		if req.ID == "" {
 			return errors.New("invalid_ref: together_leave requires source and id of the room")
 		}
-		if !t.in || t.room.ID != req.ID {
+		activeID := t.room.ID
+		if t.multi {
+			activeID = t.mroom.ID
+		}
+		if !t.in || activeID != req.ID {
 			return fmt.Errorf("stale_target: not in the 一起听 room %q", req.ID)
 		}
 		a.togetherLeave()
@@ -852,11 +858,22 @@ func (a *app) automationState() automationState {
 		out.Queue = append(out.Queue, describeAutomationTrack(track))
 	}
 	if t := &a.together; t.in {
-		out.Together = &automationTogether{Room: automationRef{Source: accountSource(), ID: t.room.ID}, Connected: t.room.Connected,
-			Unstable: t.unstable, PanelOpen: t.open, TheirSong: refOf(music.Ref{Source: accountSource(), ID: t.them.song}),
-			TheirMS: t.them.posAt(time.Now()).Milliseconds()}
-		if m, ok := a.togetherPartner(); ok {
-			out.Together.Partner = m.Name
+		if t.multi {
+			out.Together = &automationTogether{
+				Room:        automationRef{Source: accountSource(), ID: t.mroom.ID},
+				Multi:       true,
+				OnlineCount: max(t.mroom.OnlineCount, 1),
+				Connected:   t.mroom.OnlineCount > 1,
+				Unstable:    t.unstable,
+				PanelOpen:   t.open,
+			}
+		} else {
+			out.Together = &automationTogether{Room: automationRef{Source: accountSource(), ID: t.room.ID}, Connected: t.room.Connected,
+				Unstable: t.unstable, PanelOpen: t.open, TheirSong: refOf(music.Ref{Source: accountSource(), ID: t.them.song}),
+				TheirMS: t.them.posAt(time.Now()).Milliseconds()}
+			if m, ok := a.togetherPartner(); ok {
+				out.Together.Partner = m.Name
+			}
 		}
 	}
 	for _, name := range []string{"main", "mini", "lyrics", "mini-panel", "lyrics-panel"} {

@@ -100,6 +100,7 @@ func (s automationSrc) extensions() map[string]int {
 		music.ExtPodcasts: e.Podcasts != nil, music.ExtSocial: e.Social != nil, music.ExtCloud: e.Cloud != nil,
 		music.ExtScrobble: e.Scrobble != nil, music.ExtListening: e.Listening != nil, music.ExtDownload: e.Download != nil,
 		music.ExtRecognize: e.Recognize != nil, music.ExtMessages: e.Messages != nil, music.ExtTogether: e.Together != nil,
+		music.ExtMultiTogether: e.MultiTogether != nil,
 	} {
 		if has {
 			out[name] = 1

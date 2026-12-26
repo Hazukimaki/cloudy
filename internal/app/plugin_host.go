@@ -203,8 +203,21 @@ type pluginManager struct {
 	mainSettled, mainSwitching bool
 }
 
+// devNetEasePluginDir returns an explicit local NetEase plugin directory in
+// development builds only, so plugin changes can be tested without forging
+// the official release signature.
+func devNetEasePluginDir() string {
+	if !mygo.IsDev() {
+		return ""
+	}
+	return os.Getenv("CLOUDY_DEV_NETEASE_PLUGIN")
+}
+
 func claimsNetEase(info music.Info, m plugin.Manifest) bool {
-	return info.ID == music.NetEase && info.Official && m.Cloudy.Claims == music.NetEase
+	if info.ID != music.NetEase || m.Cloudy.Claims != music.NetEase {
+		return false
+	}
+	return info.Official || devNetEasePluginDir() != ""
 }
 
 // claimAccount lets p take NetEase's route: only the official plugin may,
@@ -335,6 +348,17 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 		}
 		installed[info.ID] = p
 		return true
+	}
+	if devDir := devNetEasePluginDir(); devDir != "" {
+		if p, err := plugin.Load(devDir, data, h); err == nil {
+			if h.Register == nil || h.Register(p) {
+				installed[p.Info().ID] = p
+			} else {
+				p.Close()
+			}
+		} else {
+			log.Printf("plugin: dev NetEase plugin %s: %v", devDir, err)
+		}
 	}
 	for _, p := range plugin.Discover(dir, data, h) {
 		id := p.Info().ID

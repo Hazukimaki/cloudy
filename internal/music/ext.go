@@ -31,8 +31,9 @@ type Ext struct {
 	Listening  Listening
 	Download   Download
 	Recognize  Recognize
-	Messages   Messages
-	Together   Together
+	Messages      Messages
+	Together      Together
+	MultiTogether MultiTogether
 
 	// ScrobbleEndOnly skips Start and reports only plays that ended or reached 30 seconds.
 	ScrobbleEndOnly bool
@@ -52,8 +53,9 @@ const (
 	ExtScrobble   = "scrobble"
 	ExtListening  = "listening"
 	ExtDownload   = "download"
-	ExtMessages   = "messages"
-	ExtTogether   = "together"
+	ExtMessages      = "messages"
+	ExtTogether      = "together"
+	ExtMultiTogether = "multiTogether"
 )
 
 // Membership is the listener's account beyond signing in.
@@ -737,4 +739,107 @@ type RoomTotals struct {
 	Seconds    int64 `json:"seconds"`
 	AllSongs   int64 `json:"allSongs"`
 	AllSeconds int64 `json:"allSeconds"`
+}
+
+// MultiTogether lets the listener join or host a multi-person listening
+// room driven by the room's clock and shared song queue.
+type MultiTogether interface {
+	Status(ctx context.Context) (MultiRoomState, error)
+	Create(ctx context.Context, song string, nextSongs []string, playedMS int64, invite []string) (MultiRoomState, error)
+	Parse(ctx context.Context, text string) (MultiInvitation, error)
+	Link(ctx context.Context, room, inviter string) (string, error)
+	Join(ctx context.Context, room, inviter string) (MultiRoomState, error)
+	Invite(ctx context.Context, room string, users []string) error
+	Heartbeat(ctx context.Context, room string) (MultiRoomBeat, error)
+	Operate(ctx context.Context, room string, op MultiSongOp) (MultiSongOpResult, error)
+	Leave(ctx context.Context, room string) error
+}
+
+// MultiInvitation names a multi-person room and who shared it.
+type MultiInvitation struct {
+	Room    string `json:"room"`
+	Inviter string `json:"inviter"`
+	Follow  bool   `json:"follow,omitempty"`
+}
+
+// MultiRoomSong identifies a song entry in a multi-person room's queue.
+type MultiRoomSong struct {
+	Song    string `json:"song"`
+	BizID   string `json:"bizId"`
+	RcmdUID string `json:"rcmdUid,omitempty"`
+}
+
+// MultiRoomPlayback is the server-driven playback state of a multi-person room.
+type MultiRoomPlayback struct {
+	Play       *MultiRoomSong  `json:"play,omitempty"`
+	Next       []MultiRoomSong `json:"next,omitempty"`
+	PlayedMS   int64           `json:"playedMs"`
+	DurationMS int64           `json:"durationMs"`
+	StartTime  int64           `json:"startTime,omitempty"`
+	Version    int64           `json:"version"`
+	ForceSync  bool            `json:"forceSync,omitempty"`
+	WaitCount  int64           `json:"waitCount,omitempty"`
+	Likes      int64           `json:"likes,omitempty"`
+}
+
+// MultiRoomPermission says what song operations the listener may do in the room.
+type MultiRoomPermission struct {
+	AddSong        bool `json:"addSong"`
+	SwitchSong     bool `json:"switchSong"`
+	TopSong        bool `json:"topSong"`
+	SpecialOperate bool `json:"specialOperate,omitempty"`
+}
+
+// MultiRoom describes a multi-person listening room and its members.
+type MultiRoom struct {
+	ID          string              `json:"id"`
+	Creator     string              `json:"creator"`
+	Type        string              `json:"type,omitempty"`
+	Closed      bool                `json:"closed,omitempty"`
+	OnlineCount int                 `json:"onlineCount"`
+	Users       []User              `json:"users"`
+	StatusText  string              `json:"statusText,omitempty"`
+	Permission  MultiRoomPermission `json:"permission"`
+}
+
+// MultiRoomState omits Room when the listener is not in a multi-person room.
+type MultiRoomState struct {
+	Room          *MultiRoom         `json:"room,omitempty"`
+	Playback      *MultiRoomPlayback `json:"playback,omitempty"`
+	NextAddMS     int64              `json:"nextAddMs,omitempty"`
+	OnlineSeconds int64              `json:"onlineSeconds,omitempty"`
+	Status        string             `json:"status,omitempty"`
+}
+
+// MultiRoomBeat is what a multi-person room heartbeat returns.
+type MultiRoomBeat struct {
+	NextMS        int64              `json:"nextMs"`
+	OnlineSeconds int64              `json:"onlineSeconds,omitempty"`
+	NextAddMS     int64              `json:"nextAddMs,omitempty"`
+	Closed        bool               `json:"closed,omitempty"`
+	Playback      *MultiRoomPlayback `json:"playback,omitempty"`
+}
+
+// Multi-person room song operation types.
+const (
+	MultiOpAdd    = "ADD"
+	MultiOpTop    = "TOP"
+	MultiOpLike   = "LIKE"
+	MultiOpSwitch = "SWITCH"
+)
+
+// MultiSongOp requests one song operation in a multi-person room.
+type MultiSongOp struct {
+	Type  string `json:"type"`
+	Song  string `json:"song"`
+	BizID string `json:"bizId,omitempty"`
+}
+
+// MultiSongOpResult is the room's answer to a MultiSongOp.
+type MultiSongOpResult struct {
+	OK        bool               `json:"ok"`
+	Message   string             `json:"message,omitempty"`
+	BizID     string             `json:"bizId,omitempty"`
+	NextAddMS int64              `json:"nextAddMs,omitempty"`
+	Playback  *MultiRoomPlayback `json:"playback,omitempty"`
 }

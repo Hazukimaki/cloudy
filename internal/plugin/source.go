@@ -620,6 +620,7 @@ func (p *Plugin) initGroups() {
 		{music.ExtDownload, func() { p.ext.Download = download{p} }},
 		{music.ExtMessages, func() { p.ext.Messages = messages{p} }},
 		{music.ExtTogether, func() { p.ext.Together = together{p} }},
+		{music.ExtMultiTogether, func() { p.ext.MultiTogether = multiTogether{p} }},
 		{music.ExtRecognize, func() { p.ext.Recognize = recognize{p} }},
 	} {
 		if p.manifest.Cloudy.Extensions[g.name] == 1 {

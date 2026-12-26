@@ -1,0 +1,186 @@
+package together
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/nya-owo/cloudy/internal/music"
+)
+
+type fakeMultiAPI struct {
+	state   music.MultiRoomState
+	beat    music.MultiRoomBeat
+	opRes   music.MultiSongOpResult
+	inv     music.MultiInvitation
+	link    string
+	beatErr error
+	joinErr error
+	left    []string
+	ops     []music.MultiSongOp
+	invited [][]string
+}
+
+func (f *fakeMultiAPI) Status(context.Context) (music.MultiRoomState, error) { return f.state, nil }
+func (f *fakeMultiAPI) Create(context.Context, string, []string, int64, []string) (music.MultiRoomState, error) {
+	return f.state, nil
+}
+func (f *fakeMultiAPI) Parse(context.Context, string) (music.MultiInvitation, error) {
+	return f.inv, nil
+}
+func (f *fakeMultiAPI) Link(_ context.Context, room, inviter string) (string, error) {
+	if f.link != "" {
+		return f.link, nil
+	}
+	return "https://st.music.163.com/listen-together/multishare/?roomId=" + room + "&inviterUid=" + inviter + "&isFLT=false", nil
+}
+func (f *fakeMultiAPI) Join(context.Context, string, string) (music.MultiRoomState, error) {
+	if f.joinErr != nil {
+		return music.MultiRoomState{}, f.joinErr
+	}
+	return f.state, nil
+}
+func (f *fakeMultiAPI) Invite(_ context.Context, _ string, users []string) error {
+	f.invited = append(f.invited, users)
+	return nil
+}
+func (f *fakeMultiAPI) Heartbeat(context.Context, string) (music.MultiRoomBeat, error) {
+	if f.beatErr != nil {
+		return music.MultiRoomBeat{}, f.beatErr
+	}
+	return f.beat, nil
+}
+func (f *fakeMultiAPI) Operate(_ context.Context, _ string, op music.MultiSongOp) (music.MultiSongOpResult, error) {
+	f.ops = append(f.ops, op)
+	return f.opRes, nil
+}
+func (f *fakeMultiAPI) Leave(_ context.Context, room string) error {
+	f.left = append(f.left, room)
+	return nil
+}
+
+// Creating a multi-person room attaches its playback and tracks queue/song updates on poll.
+func TestMultiSessionCreatePollAndEnd(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	api := &fakeMultiAPI{}
+	s := NewMulti(api, "1", func() time.Time { return now })
+
+	// First Status inside Create returns empty, then Create returns the new room.
+	api.state = music.MultiRoomState{
+		Room: &music.MultiRoom{
+			ID: "mr1", Creator: "1", OnlineCount: 1,
+			Users:      []music.User{{ID: "1", Name: "我"}},
+			Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+		},
+		Playback: &music.MultiRoomPlayback{
+			Play:       &music.MultiRoomSong{Song: "100", BizID: "b100"},
+			Next:       []music.MultiRoomSong{{Song: "200", BizID: "b200"}},
+			PlayedMS:   1500,
+			DurationMS: 180000,
+			Version:    1,
+		},
+	}
+	room, f, err := s.Create("100", []string{"200"}, 0, nil)
+	if err != nil || room.ID != "mr1" || f == nil || f.Play.Song != "100" || f.Position != 1500*time.Millisecond {
+		t.Fatalf("create: room=%+v follow=%+v err=%v", room, f, err)
+	}
+
+	// Unchanged heartbeat within drift limit emits nothing.
+	now = now.Add(2 * time.Second)
+	api.beat = music.MultiRoomBeat{
+		NextMS: 30000,
+		Playback: &music.MultiRoomPlayback{
+			Play:       &music.MultiRoomSong{Song: "100", BizID: "b100"},
+			Next:       []music.MultiRoomSong{{Song: "200", BizID: "b200"}},
+			PlayedMS:   3600, // 1500 + 2000 = 3500, within drift limit
+			DurationMS: 180000,
+			Version:    1,
+		},
+	}
+	if pf, err := s.Poll(); err != nil || pf != nil {
+		t.Fatalf("steady poll: follow=%+v err=%v", pf, err)
+	}
+
+	// Next song arrives via heartbeat: SongChanged must be true.
+	now = now.Add(2 * time.Second)
+	api.beat.Playback = &music.MultiRoomPlayback{
+		Play:       &music.MultiRoomSong{Song: "200", BizID: "b200"},
+		Next:       []music.MultiRoomSong{{Song: "300", BizID: "b300"}},
+		PlayedMS:   500,
+		DurationMS: 200000,
+		Version:    2,
+	}
+	pf, err := s.Poll()
+	if err != nil || pf == nil || !pf.SongChanged || pf.Play.Song != "200" || len(pf.Next) != 1 {
+		t.Fatalf("song switch poll: follow=%+v err=%v", pf, err)
+	}
+
+	// Older snapshot version is ignored.
+	api.beat.Playback = &music.MultiRoomPlayback{
+		Play:     &music.MultiRoomSong{Song: "100", BizID: "b100"},
+		PlayedMS: 5000,
+		Version:  1,
+	}
+	if pf, err := s.Poll(); err != nil || pf != nil {
+		t.Fatalf("stale version should be ignored: follow=%+v err=%v", pf, err)
+	}
+
+	// Room ending returns ErrEnded and clears the session.
+	api.beatErr = music.ErrRoomEnded
+	if _, err := s.Poll(); !errors.Is(err, ErrEnded) {
+		t.Fatalf("expected ErrEnded, got %v", err)
+	}
+	if _, ok := s.Room(); ok {
+		t.Fatal("session should be empty after ErrEnded")
+	}
+}
+
+// Joining a follow-listen link is rejected with ErrFollowRoom without mutating the session.
+func TestMultiSessionRejectsFollowLink(t *testing.T) {
+	api := &fakeMultiAPI{inv: music.MultiInvitation{Room: "flt1", Inviter: "2", Follow: true}}
+	s := NewMulti(api, "1", time.Now)
+	if _, _, err := s.Join("https://st.music.163.com/listen-together/multishare/?roomId=flt1&isFLT=true"); !errors.Is(err, music.ErrFollowRoom) {
+		t.Fatalf("got %v, want ErrFollowRoom", err)
+	}
+	if _, ok := s.Room(); ok {
+		t.Fatal("should not be in a room")
+	}
+}
+
+// Operate applies the server's returned snapshot immediately and updates add-song cooldown.
+func TestMultiSessionOperateImmediateFollow(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	api := &fakeMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{ID: "mr1", Creator: "1", OnlineCount: 2},
+			Playback: &music.MultiRoomPlayback{
+				Play: &music.MultiRoomSong{Song: "100", BizID: "b100"},
+				Version: 1,
+			},
+		},
+		opRes: music.MultiSongOpResult{
+			OK:        true,
+			Message:   "点歌成功",
+			BizID:     "b300",
+			NextAddMS: 15000,
+			Playback: &music.MultiRoomPlayback{
+				Play:    &music.MultiRoomSong{Song: "100", BizID: "b100"},
+				Next:    []music.MultiRoomSong{{Song: "300", BizID: "b300"}},
+				Version: 2,
+			},
+		},
+	}
+	s := NewMulti(api, "1", func() time.Time { return now })
+	if _, _, _, err := s.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	f, msg, err := s.Operate(context.Background(), music.MultiSongOp{Type: music.MultiOpAdd, Song: "300"})
+	if err != nil || msg != "点歌成功" || f == nil || !f.ListChanged || len(f.Next) != 1 || f.Next[0].Song != "300" {
+		t.Fatalf("operate: follow=%+v msg=%q err=%v", f, msg, err)
+	}
+	r, ok := s.Room()
+	if !ok || !r.NextAddAt.Equal(now.Add(15*time.Second)) {
+		t.Fatalf("cooldown not updated: %+v", r)
+	}
+}

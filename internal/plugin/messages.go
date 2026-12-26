@@ -85,3 +85,43 @@ func (s together) Replace(ctx context.Context, room string, list music.RoomList)
 func (s together) End(ctx context.Context, room string) (music.RoomTotals, error) {
 	return result[music.RoomTotals](ctx, s.Plugin, "cloudy.together.end", args{"room": room})
 }
+
+type multiTogether struct{ *Plugin }
+
+func (s multiTogether) Status(ctx context.Context) (music.MultiRoomState, error) {
+	return result[music.MultiRoomState](ctx, s.Plugin, "cloudy.multiTogether.status", args{})
+}
+
+func (s multiTogether) Create(ctx context.Context, song string, nextSongs []string, playedMS int64, invite []string) (music.MultiRoomState, error) {
+	return result[music.MultiRoomState](ctx, s.Plugin, "cloudy.multiTogether.create", args{
+		"song": song, "nextSongs": nextSongs, "playedMs": playedMS, "invite": invite,
+	})
+}
+
+func (s multiTogether) Parse(ctx context.Context, text string) (music.MultiInvitation, error) {
+	return result[music.MultiInvitation](ctx, s.Plugin, "cloudy.multiTogether.parse", args{"text": text})
+}
+
+func (s multiTogether) Link(ctx context.Context, room, inviter string) (string, error) {
+	return result[string](ctx, s.Plugin, "cloudy.multiTogether.link", args{"room": room, "inviter": inviter})
+}
+
+func (s multiTogether) Join(ctx context.Context, room, inviter string) (music.MultiRoomState, error) {
+	return result[music.MultiRoomState](ctx, s.Plugin, "cloudy.multiTogether.join", args{"room": room, "inviter": inviter})
+}
+
+func (s multiTogether) Invite(ctx context.Context, room string, users []string) error {
+	return s.callContext(ctx, "cloudy.multiTogether.invite", args{"room": room, "users": users}, nil)
+}
+
+func (s multiTogether) Heartbeat(ctx context.Context, room string) (music.MultiRoomBeat, error) {
+	return result[music.MultiRoomBeat](ctx, s.Plugin, "cloudy.multiTogether.heartbeat", args{"room": room})
+}
+
+func (s multiTogether) Operate(ctx context.Context, room string, op music.MultiSongOp) (music.MultiSongOpResult, error) {
+	return result[music.MultiSongOpResult](ctx, s.Plugin, "cloudy.multiTogether.operate", args{"room": room, "op": op})
+}
+
+func (s multiTogether) Leave(ctx context.Context, room string) error {
+	return s.callContext(ctx, "cloudy.multiTogether.leave", args{"room": room}, nil)
+}

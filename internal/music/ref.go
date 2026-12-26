@@ -168,6 +168,8 @@ var (
 	ErrRoomEnded = errors.New("room ended")
 	// ErrMultiRoom says the invitation is to a room for more than two.
 	ErrMultiRoom = errors.New("room is for more than two people")
+	// ErrFollowRoom says the invitation is to a follow-listen room.
+	ErrFollowRoom = errors.New("room is a follow-listen room")
 	// ErrPublishPending means the upload may have reached the drive.
 	ErrPublishPending = errors.New("cloud publication unconfirmed")
 	// ErrCloudFull says the cloud drive has no space left.

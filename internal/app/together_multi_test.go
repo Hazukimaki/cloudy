@@ -1,0 +1,367 @@
+package app
+
+import (
+	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/together"
+)
+
+type stubMultiAPI struct {
+	mu      sync.Mutex
+	state   music.MultiRoomState
+	beat    music.MultiRoomBeat
+	opRes   music.MultiSongOpResult
+	inv     music.MultiInvitation
+	ops     []music.MultiSongOp
+	left    []string
+	created int
+}
+
+func (s *stubMultiAPI) Status(context.Context) (music.MultiRoomState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state, nil
+}
+func (s *stubMultiAPI) Create(context.Context, string, []string, int64, []string) (music.MultiRoomState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.created++
+	return s.state, nil
+}
+func (s *stubMultiAPI) Parse(context.Context, string) (music.MultiInvitation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inv, nil
+}
+func (s *stubMultiAPI) Link(_ context.Context, room, inviter string) (string, error) {
+	return "https://st.music.163.com/listen-together/multishare/?roomId=" + room + "&inviterUid=" + inviter + "&isFLT=false", nil
+}
+func (s *stubMultiAPI) Join(context.Context, string, string) (music.MultiRoomState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state, nil
+}
+func (s *stubMultiAPI) Invite(context.Context, string, []string) error { return nil }
+func (s *stubMultiAPI) Heartbeat(context.Context, string) (music.MultiRoomBeat, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.beat, nil
+}
+func (s *stubMultiAPI) Operate(_ context.Context, _ string, op music.MultiSongOp) (music.MultiSongOpResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ops = append(s.ops, op)
+	return s.opRes, nil
+}
+func (s *stubMultiAPI) Leave(_ context.Context, room string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.left = append(s.left, room)
+	return nil
+}
+
+// togetherCandidate extracts multi-person share URLs with inviterUid and isFLT,
+// while rejecting non-invite URLs.
+func TestTogetherCandidateMultiLinks(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		isMulti bool
+	}{
+		{
+			in:      "快来一起听 https://st.music.163.com/listen-together/multishare/?roomId=room_123&inviterUid=9988&isFLT=false&extra=1 吧",
+			want:    "https://st.music.163.com/listen-together/multishare/?inviterUid=9988&isFLT=false&roomId=room_123",
+			isMulti: true,
+		},
+		{
+			in:      "https://st.music.163.com/listen-together/multishare/index.html?roomId=r-2&inviterId=77&isFLT=true",
+			want:    "https://st.music.163.com/listen-together/multishare/index.html?inviterUid=77&isFLT=true&roomId=r-2",
+			isMulti: true,
+		},
+		{
+			in:      "https://st.music.163.com/listen-together/share/?roomId=r-1&inviterId=77",
+			want:    "https://st.music.163.com/listen-together/share/?inviterId=77&roomId=r-1",
+			isMulti: false,
+		},
+		{
+			in:      "https://example.com/listen-together/multishare/?roomId=r-1",
+			want:    "",
+			isMulti: false,
+		},
+	}
+	for _, c := range cases {
+		got := togetherCandidate(c.in)
+		if got != c.want {
+			t.Errorf("togetherCandidate(%q) = %q, want %q", c.in, got, c.want)
+		}
+		if got != "" && isMultiTogetherLink(got) != c.isMulti {
+			t.Errorf("isMultiTogetherLink(%q) = %v, want %v", got, isMultiTogetherLink(got), c.isMulti)
+		}
+	}
+}
+
+// In a multi-person room, a shareable song's menu offers 点歌到一起听 instead of
+// 下一首播放, and clicking it sends MultiOpAdd.
+func TestTogetherMultiSongMenu(t *testing.T) {
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{
+				ID: "mr1", Creator: "1", OnlineCount: 3,
+				Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+			},
+			Playback: &music.MultiRoomPlayback{Play: &music.MultiRoomSong{Song: "1", BizID: "b1"}, Version: 1},
+		},
+		opRes: music.MultiSongOpResult{OK: true, Message: "点歌成功", BizID: "b5"},
+	}
+	a := newTestApp()
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+	if _, _, _, err := a.together.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	a.together.in = true
+	a.together.multi = true
+	a.together.mroom = together.MultiRoom{
+		ID: "mr1", Creator: "1", OnlineCount: 3,
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+	}
+
+	tr := privateSong("5", "五")
+	act := a.togetherAction(tr)
+	if act.label != "点歌到一起听" || act.note != "3 人" {
+		t.Fatalf("got %q %q, want 点歌到一起听 / 3 人", act.label, act.note)
+	}
+	if next := a.nextActions(tr); len(next) != 0 {
+		t.Fatalf("multi room should not offer 下一首播放, got %+v", next)
+	}
+
+	done := make(chan struct{})
+	prevPost := a.post
+	_ = prevPost
+	act.do()
+	deadline := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n := len(api.ops)
+		var op music.MultiSongOp
+		if n > 0 {
+			op = api.ops[0]
+		}
+		api.mu.Unlock()
+		if n > 0 {
+			if op.Type != music.MultiOpAdd || op.Song != "5" {
+				t.Fatalf("op = %+v, want ADD song 5", op)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			close(done)
+			t.Fatal("timed out waiting for MultiOpAdd")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// Local pause in a multi-person room sets mlocalPaused without touching the
+// room, and resuming jumps back to the room's live clock.
+func TestTogetherMultiLocalPauseAndResume(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{ID: "mr1", Creator: "1", OnlineCount: 2},
+			Playback: &music.MultiRoomPlayback{
+				Play:       &music.MultiRoomSong{Song: "1", BizID: "b1"},
+				PlayedMS:   15000,
+				DurationMS: 180000,
+				Version:    1,
+			},
+		},
+	}
+	a := newTestApp()
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	a.pl.Cue([]music.Track{privateSong("1", "一")})
+	a.pl.Hold(15 * time.Second)
+	a.pl.SetPlaying(true)
+	a.together.ms = together.NewMulti(api, "1", func() time.Time { return now })
+	if _, _, _, err := a.together.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	a.together.in = true
+	a.together.multi = true
+	a.together.mroom = together.MultiRoom{ID: "mr1", Creator: "1", OnlineCount: 2}
+	a.together.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	a.together.mtracks = map[string]music.Track{"1": privateSong("1", "一")}
+
+	// Pause locally.
+	a.pl.SetPlaying(false)
+	a.togetherNoteLocal()
+	if !a.together.mlocalPaused {
+		t.Fatal("expected mlocalPaused to be true")
+	}
+
+	// Advance room clock by 20s, then resume sync.
+	now = now.Add(20 * time.Second)
+	a.togetherMultiResumeSync()
+	if a.together.mlocalPaused {
+		t.Fatal("expected mlocalPaused to clear on resume")
+	}
+	if !a.pl.Playing() || a.pl.Position() < 34*time.Second || a.pl.Position() > 36*time.Second {
+		t.Fatalf("playing=%v pos=%v, want playing near 35s", a.pl.Playing(), a.pl.Position())
+	}
+}
+
+// The start panel toggles between 双人 and 多人 when MultiTogether is available,
+// and the multi-person room panel triggers like, switch, and top song actions.
+func TestTogetherMultiPanelInteractions(t *testing.T) {
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{
+				ID: "mr1", Creator: "1", OnlineCount: 3,
+				Users: []music.User{
+					{ID: "1", Name: "我"},
+					{ID: "2", Name: "阿梨"},
+					{ID: "3", Name: "鲸落"},
+				},
+				Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+			},
+			Playback: &music.MultiRoomPlayback{
+				Play:       &music.MultiRoomSong{Song: "1", BizID: "b1"},
+				Next:       []music.MultiRoomSong{{Song: "2", BizID: "b2"}},
+				PlayedMS:   41000,
+				DurationMS: 180000,
+				Version:    2,
+			},
+		},
+		opRes: music.MultiSongOpResult{OK: true},
+	}
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	tr1 := privateSong("1", "かたわれ時")
+	tr2 := privateSong("2", "Citrus Love")
+	a.pl.Cue([]music.Track{tr1, tr2})
+	a.pl.Hold(41 * time.Second)
+	a.together.s = together.New(nil, "1", time.Now)
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+	a.together.open = true
+
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Toggle mode segment to 多人.
+	if _, ok := tt.Find("多人"); !ok {
+		t.Fatal("missing 多人 segment in start panel")
+	}
+	tt.Click("多人")
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.together.createMode != 1 {
+		t.Fatalf("createMode = %d, want 1", a.together.createMode)
+	}
+
+	if dir := os.Getenv("NM_MULTI_FRAMES"); dir != "" {
+		save := func(name string) {
+			f, _ := os.Create(filepath.Join(dir, name+".png"))
+			png.Encode(f, tt.Image())
+			f.Close()
+		}
+		save("multi-start-light")
+		tt.SetDark(true)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		save("multi-start-dark")
+		tt.SetDark(false)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+
+	// Switch to active multi-person room state and test room controls.
+	if _, _, _, err := a.together.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	a.together.in = true
+	a.together.multi = true
+	a.together.mroom = together.MultiRoom{
+		ID: "mr1", Creator: "1", OnlineCount: 3,
+		Members: []music.User{
+			{ID: "1", Name: "我"},
+			{ID: "2", Name: "阿梨"},
+			{ID: "3", Name: "鲸落"},
+		},
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+	}
+	a.together.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	a.together.mqueue = []music.MultiRoomSong{{Song: "2", BizID: "b2"}}
+	a.together.mtracks = map[string]music.Track{"1": tr1, "2": tr2}
+	a.together.since = time.Now().Add(-12 * time.Minute)
+	a.together.songs = 4
+	a.together.invite = &roomInvite{
+		gen:  a.together.gen,
+		room: "mr1",
+		user: "1",
+		link: "https://st.music.163.com/listen-together/multishare/?roomId=mr1&inviterUid=1&isFLT=false",
+		done: true,
+	}
+	a.redraw()
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if dir := os.Getenv("NM_MULTI_FRAMES"); dir != "" {
+		save := func(name string) {
+			f, _ := os.Create(filepath.Join(dir, name+".png"))
+			png.Encode(f, tt.Image())
+			f.Close()
+		}
+		save("multi-room-light")
+		tt.SetDark(true)
+		tt.Frame()
+		save("multi-room-dark")
+		tt.SetDark(false)
+		tt.Frame()
+	}
+
+	// Click 顶歌 and verify MultiOpTop is sent.
+	if _, ok := tt.Find("顶歌"); !ok {
+		t.Fatal("missing 顶歌 button in multi-person room panel")
+	}
+	tt.Click("顶歌")
+	tt.Frame()
+	deadline := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n := len(api.ops)
+		var op music.MultiSongOp
+		if n > 0 {
+			op = api.ops[0]
+		}
+		api.mu.Unlock()
+		if n > 0 {
+			if op.Type != music.MultiOpTop || op.Song != "2" || op.BizID != "b2" {
+				t.Fatalf("got op %+v, want TOP song 2 biz b2", op)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for MultiOpTop")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}

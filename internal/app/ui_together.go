@@ -21,11 +21,13 @@ func (a *app) togetherDialog() {
 		ink := a.inkOn(false)
 		panel.Style(s.Width(340), s.TextColor(ink.text))
 		panel.Children(func() {
-			type at struct{ in, connected bool }
-			by(func() at { return at{t.in, t.room.Connected} }, func(is at) {
+			type at struct{ in, multi, connected bool }
+			by(func() at { return at{t.in, t.multi, t.room.Connected} }, func(is at) {
 				switch {
 				case !is.in:
 					a.togetherStartView(ink)
+				case is.multi:
+					a.togetherMultiRoomView(ink)
 				case !is.connected:
 					a.togetherWaitView(ink)
 				default:
@@ -49,12 +51,24 @@ func (a *app) togetherStartView(ink paneInk) {
 			name = tr.Name
 		}
 		sub := "和一位好友同时听，谁都能切歌"
+		if t.createMode == 1 && a.hasMultiTogether() {
+			sub = "和多位好友一起听，大家轮流点歌"
+		}
 		if name != "" {
 			sub = "从《" + name + "》开始，" + sub
 		}
 		return sub
 	}), func() { t.open = false })
 	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2)).Children(func() {
+		when(a.hasMultiTogether, func() {
+			ui.Row().Style(s.Justify(s.Center), s.Margin(0, 0, 8, 0)).Children(func() {
+				a.segmented(
+					func() int { return t.createMode },
+					func(i int) { t.createMode = i },
+					"双人", "多人",
+				).Label("一起听模式")
+			})
+		})
 		when(func() bool { return t.clip != "" }, func() {
 			ui.Row().Style(s.Padding(10, 10, 10, 12), s.Gap(10), s.Radius(14), s.Align(s.Center),
 				s.Background(pal.accent.Alpha(0.1)), s.Margin(0, 0, 6, 0)).Children(func() {
@@ -71,7 +85,12 @@ func (a *app) togetherStartView(ink paneInk) {
 		a.togetherFriends(ink)
 		menuLine(ink)
 		a.menuRow(menuAction{label: "复制邀请链接", icon: iconLink}, false, true, ink).OnClick(func() {
-			if t.busy == "" {
+			if t.busy != "" {
+				return
+			}
+			if t.createMode == 1 && a.hasMultiTogether() {
+				a.togetherMultiCreate(t.song, "")
+			} else {
 				a.togetherCreate(t.song, "")
 			}
 		})
@@ -211,6 +230,164 @@ func (a *app) togetherRoomView(ink paneInk) {
 	})
 }
 
+// togetherMultiSeats shows the listener and up to three peers in a multi-person room.
+func (a *app) togetherMultiSeats(ink paneInk) {
+	t := &a.together
+	ui.Row().Style(s.Padding(22, 0, 10, 0), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+		a.avatar(a.myImage, 42, ink.hover)
+		by(func() int { return len(a.togetherMultiPeers()) }, func(n int) {
+			if n == 0 {
+				ui.Box().Style(square(42), s.Radius(999), s.Margin(0, 0, 0, 12), s.BorderWidth(1.5), s.BorderColor(ink.faint), centered, s.Shrink(0)).Children(func() {
+					ui.Icon(iconPlus).Style(square(16), s.TextColor(ink.faint))
+				})
+				return
+			}
+			peers := a.togetherMultiPeers()
+			shown := min(len(peers), 3)
+			for i := 0; i < shown; i++ {
+				u := peers[i]
+				ui.Box().Style(square(45), s.Radius(999), s.Margin(0, 0, 0, -11), s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
+					a.avatar(just(u.ImageURL), 42, ink.hover)
+				})
+			}
+			if extra := max(t.mroom.OnlineCount-1-shown, 0); extra > 0 {
+				ui.Box().Style(square(42), s.Radius(999), s.Margin(0, 0, 0, -10), s.Background(ink.hover),
+					s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
+					ui.Text(fmt.Sprintf("+%d", extra)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted))
+				})
+			}
+		})
+	})
+}
+
+// togetherMultiRoomView is the active multi-person room panel: members, link,
+// current song controls (switch/like), queued songs (top), invite friends, and leave.
+func (a *app) togetherMultiRoomView(ink paneInk) {
+	t := &a.together
+	a.togetherMultiSeats(ink)
+	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2)).Children(func() {
+		ui.Text(now(func() string {
+			n := max(t.mroom.OnlineCount, 1)
+			if n <= 1 {
+				return "多人一起听 · 等好友加入"
+			}
+			return fmt.Sprintf("多人一起听 · %d 人在线", n)
+		})).Style(s.FontSize(15), s.FontWeight(700), s.TextAlign(s.Center), s.SingleLine(true))
+		tick := ticking(func() time.Duration { return time.Second }, func() bool { return t.in && t.multi && t.open })
+		ui.Text(now(func() string {
+			tick()
+			switch {
+			case t.unstable:
+				return "连接不稳，正在重连"
+			case t.mlocalPaused:
+				return "本地已暂停 · " + togetherSoFar(time.Since(t.since), t.songs)
+			default:
+				return "已同步 · " + togetherSoFar(time.Since(t.since), t.songs)
+			}
+		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.TextAlign(s.Center), s.Margin(0, 0, 10, 0))
+
+		// Copyable multi-room invitation link.
+		ui.Row().Style(s.Height(36), s.Padding(0, 4, 0, 14), s.Gap(8), s.Radius(999), s.Align(s.Center), s.Background(ink.hover), s.Margin(0, 0, 8, 0)).Children(func() {
+			ui.Text(now(func() string {
+				if link := strings.TrimPrefix(a.togetherLink(false), "https://"); link != "" {
+					return link
+				}
+				return "获取邀请链接中…"
+			})).
+				Style(s.FontSize(12), s.TextColor(ink.muted), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+			settingAction(ink, pal.accent, "复制", nil, false, false).OnClick(a.togetherCopyLink)
+		})
+
+		// Local pause resume banner.
+		when(func() bool { return t.mlocalPaused }, func() {
+			ui.Row().Style(s.Padding(8, 10, 8, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
+				s.Background(pal.accent.Alpha(0.1)), s.Margin(0, 0, 6, 0)).Children(func() {
+				ui.Text("本地已暂停，房间仍在继续").Style(s.FontSize(12), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+				settingAction(ink, pal.accent, "恢复同步", nil, false, false).OnClick(a.togetherMultiResumeSync)
+			})
+		})
+
+		// Current playing song & room controls (like / switch).
+		when(func() bool { return t.mcur.Song != "" }, func() {
+			ui.Row().Style(s.Padding(10, 10, 10, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
+				s.Background(ink.hover), s.Margin(0, 0, 6, 0)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(now(func() string {
+						name, _ := a.togetherMultiTrackName(t.mcur.Song)
+						return name
+					})).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+					ui.Text(now(func() string {
+						_, artist := a.togetherMultiTrackName(t.mcur.Song)
+						if artist == "" {
+							return "当前播放"
+						}
+						return "当前播放 · " + artist
+					})).Style(s.FontSize(11.5), s.TextColor(ink.muted), s.SingleLine(true))
+				})
+				by(func() bool { return t.busy != "" }, func(busy bool) {
+					settingAction(ink, pal.accent, "点赞", nil, busy, false).OnClick(a.togetherMultiLikeSong)
+					if t.mroom.Permission.SwitchSong {
+						settingAction(ink, pal.accent, "切歌", nil, busy, false).OnClick(a.togetherMultiSwitchSong)
+					}
+				})
+			})
+		})
+
+		// Upcoming shared queue with 顶歌 (top song).
+		ui.Row().Style(s.Padding(4, 10, 2, 10), s.Align(s.Center)).Children(func() {
+			ui.Text(now(func() string {
+				if len(t.mqueue) == 0 {
+					return "待播列表"
+				}
+				return fmt.Sprintf("待播列表 (%d)", len(t.mqueue))
+			})).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Grow(1))
+			ui.Text(now(func() string {
+				tick()
+				if rem := time.Until(t.mroom.NextAddAt); rem > time.Second {
+					return fmt.Sprintf("%d 秒后可点歌", int(rem.Seconds())+1)
+				}
+				if t.mroom.Permission.AddSong {
+					return "右键歌曲可点歌"
+				}
+				return ""
+			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
+		})
+		ui.For(now(func() []music.MultiRoomSong {
+			if len(t.mqueue) > 5 {
+				return t.mqueue[:5]
+			}
+			return t.mqueue
+		}), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
+			ui.Row().Style(s.Height(40), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Text(now(func() string {
+						name, _ := a.togetherMultiTrackName(ms.Song)
+						return name
+					})).Style(s.FontSize(12.5), s.SingleLine(true))
+					when(func() bool {
+						_, artist := a.togetherMultiTrackName(ms.Song)
+						return artist != ""
+					}, func() {
+						ui.Text(now(func() string {
+							_, artist := a.togetherMultiTrackName(ms.Song)
+							return artist
+						})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
+					})
+				})
+				when(func() bool { return t.mroom.Permission.TopSong && ms.BizID != "" }, func() {
+					by(func() bool { return t.busy != "" }, func(busy bool) {
+						settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
+					})
+				})
+			})
+		})
+
+		a.togetherFriends(ink)
+		menuLine(ink)
+		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
+	})
+}
+
 // togetherSoFar says how long the two have listened, and to how many songs.
 func togetherSoFar(d time.Duration, songs int) string {
 	if d < time.Minute {
@@ -281,6 +458,13 @@ func togetherAvatarsWidth(size float32) float32 {
 func (a *app) togetherAvatars(size float32, color s.Color, ring s.Color) ui.Element {
 	t := &a.together
 	label := now(func() string {
+		if t.multi {
+			n := max(t.mroom.OnlineCount, 1)
+			if n <= 1 {
+				return "多人一起听：等好友加入"
+			}
+			return fmt.Sprintf("多人一起听：%d 人在线", n)
+		}
 		if t.room.Connected {
 			return "和 " + a.togetherPartnerName() + " 一起听"
 		}
@@ -290,10 +474,37 @@ func (a *app) togetherAvatars(size float32, color s.Color, ring s.Color) ui.Elem
 		s.Background(s.Transparent), s.Hover(s.Background(color.Alpha(0.1))), s.Pressed(s.Scale(0.96)), turnCard)
 	b.Children(func() {
 		a.avatar(a.myImage, size, color.Alpha(0.2))
-		by(func() bool { _, ok := a.togetherPartner(); return ok }, func(ok bool) {
+		type seatState struct {
+			multi bool
+			ok    bool
+			count int
+		}
+		by(func() seatState {
+			if t.multi {
+				peers := a.togetherMultiPeers()
+				return seatState{multi: true, ok: len(peers) > 0, count: max(t.mroom.OnlineCount, 1)}
+			}
+			_, ok := a.togetherPartner()
+			return seatState{ok: ok}
+		}, func(st seatState) {
 			seat := ui.Box().Style(square(size+3), s.Radius(999), s.Margin(0, 0, 0, -size/3), centered, s.Shrink(0), s.BorderWidth(1.5), s.BorderColor(ring))
-			if !ok {
+			if !st.ok {
 				seat.Style(s.BorderWidth(1.2), s.BorderColor(color.Alpha(0.45)), square(size), s.Margin(0, 0, 0, -size/4))
+				return
+			}
+			if st.multi {
+				img := func() string {
+					if peers := a.togetherMultiPeers(); len(peers) > 0 {
+						return peers[0].ImageURL
+					}
+					return ""
+				}
+				seat.Style(s.When(now(func() bool { return t.unstable }), s.Opacity(0.45))).Children(func() {
+					a.avatar(img, size, color.Alpha(0.2))
+				})
+				if st.count > 2 {
+					ui.Text(fmt.Sprintf("%d", st.count)).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(color.Alpha(0.8)), s.Margin(0, 2, 0, 4))
+				}
 				return
 			}
 			seat.Style(s.When(now(func() bool { return t.unstable }), s.Opacity(0.45))).Children(func() {

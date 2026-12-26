@@ -416,6 +416,15 @@ mean:
 | | `send` | `room`, `report` | `null` |
 | | `replace` | `room`, `list` | `null` |
 | | `end` | `room` | `RoomTotals` |
+| `multiTogether` | `status` | | `MultiRoomState` |
+| | `create` | `song`, `nextSongs`, `playedMs`, `invite` | `MultiRoomState` |
+| | `parse` | `text` | `MultiInvitation` |
+| | `link` | `room`, `inviter` | `string` |
+| | `join` | `room`, `inviter` | `MultiRoomState` |
+| | `invite` | `room`, `users` | `null` |
+| | `heartbeat` | `room` | `MultiRoomBeat` |
+| | `operate` | `room`, `op` (`MultiSongOp`) | `MultiSongOpResult` |
+| | `leave` | `room` | `null` |
 
 Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting

@@ -699,6 +699,8 @@ func asError(code, message string) error {
 		return errors.Join(music.ErrRoomEnded, music.ErrSignIn)
 	case "multiRoom":
 		return music.ErrMultiRoom
+	case "followRoom":
+		return music.ErrFollowRoom
 	case "publishPending":
 		return music.ErrPublishPending
 	case "cloudFull":

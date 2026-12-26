@@ -44,6 +44,8 @@ func share(method string) bool {
 		"cloudy.messages.send", "cloudy.messages.read",
 		"cloudy.together.create", "cloudy.together.accept", "cloudy.together.invite", "cloudy.together.heartbeat",
 		"cloudy.together.send", "cloudy.together.replace", "cloudy.together.end",
+		"cloudy.multiTogether.create", "cloudy.multiTogether.join", "cloudy.multiTogether.invite",
+		"cloudy.multiTogether.heartbeat", "cloudy.multiTogether.operate", "cloudy.multiTogether.leave",
 		"cloudy.cloud.delete", "cloudy.cloud.upload", "cloudy.scrobble.start", "cloudy.scrobble.end":
 		return false
 	}
@@ -64,8 +66,11 @@ func callBudget(ctx context.Context, method string) time.Duration {
 		return 5 * time.Second
 	case "cloudy.radio.fm":
 		return 8 * time.Second
-	case "cloudy.together.sync", "cloudy.together.heartbeat", "cloudy.together.send", "cloudy.together.replace":
+	case "cloudy.together.sync", "cloudy.together.heartbeat", "cloudy.together.send", "cloudy.together.replace",
+		"cloudy.multiTogether.heartbeat", "cloudy.multiTogether.status":
 		return 3 * time.Second
+	case "cloudy.multiTogether.operate":
+		return 5 * time.Second
 	case "cloudy.download.stream":
 		return 10 * time.Second
 	}
@@ -104,6 +109,7 @@ func (p *Plugin) callContext(ctx context.Context, method string, params, out any
 	// Calls made for the account stop when it changes, and never share a
 	// flight with the next account's.
 	accountCall := strings.HasPrefix(method, "cloudy.messages.") || strings.HasPrefix(method, "cloudy.together.") ||
+		strings.HasPrefix(method, "cloudy.multiTogether.") ||
 		method == "cloudy.cloud.upload"
 	changeAccount := method == "signIn" || method == "signOut"
 	importCookie := method == "cloudy.membership.importCookie"
@@ -190,7 +196,7 @@ func (p *Plugin) run(ctx, caller context.Context, f *flight, method string, data
 		switch {
 		case method == "cloudy.cloud.upload":
 			slot = p.transfers
-		case strings.HasPrefix(method, "cloudy.together."):
+		case strings.HasPrefix(method, "cloudy.together."), strings.HasPrefix(method, "cloudy.multiTogether."):
 			slot = p.roomWrites
 		case method == "action":
 			slot = p.actions

@@ -141,6 +141,9 @@ func (a *app) downloadable(tr *music.Track) bool {
 // second press takes that back. In a room, where both hear the same, it
 // does not play again for one of them.
 func (a *app) nextActions(song music.Track) []menuAction {
+	if a.inMultiTogether() {
+		return nil
+	}
 	cur := a.pl.Current()
 	if cur == nil || cur.Key() != song.Key() || cur.LocalPath != song.LocalPath {
 		return []menuAction{{label: "下一首播放", icon: iconNext, do: func() { a.playNext([]music.Track{song}) }}}
@@ -157,6 +160,19 @@ func (a *app) nextActions(song music.Track) []menuAction {
 func (a *app) togetherAction(song music.Track) menuAction {
 	act := menuAction{label: "一起听…", icon: iconTogether, do: func() { a.openTogether(&song) }}
 	if t := &a.together; t.in {
+		if t.multi {
+			if shareable(&song) && t.mroom.Permission.AddSong {
+				return menuAction{
+					label: "点歌到一起听",
+					icon:  iconTogether,
+					note:  fmt.Sprintf("%d 人", max(t.mroom.OnlineCount, 1)),
+					do:    func() { a.togetherMultiAddSong(song) },
+				}
+			}
+			act.label = "多人一起听"
+			act.note = fmt.Sprintf("%d 人", max(t.mroom.OnlineCount, 1))
+			return act
+		}
 		act.label, act.note = "一起听", "等对方加入"
 		if t.room.Connected {
 			act.note = a.togetherPartnerName()
