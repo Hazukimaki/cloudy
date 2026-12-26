@@ -249,7 +249,9 @@ func (a *app) togetherMultiPlayEntry(entry music.MultiRoomSong) bool {
 		a.say("together", "仅房主可切歌")
 		return false
 	}
-	idx := slices.Index(t.mqueue, entry)
+	idx := slices.IndexFunc(t.mqueue, func(s music.MultiRoomSong) bool {
+		return entry.BizID != "" && s.BizID == entry.BizID && s.Song == entry.Song
+	})
 	if idx < 0 || entry.BizID == "" || t.mcur.Song == "" {
 		a.say("together", "待播歌曲已变化，请稍后再试")
 		return false
@@ -744,7 +746,7 @@ func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
 	}
 	same := roomSong(a.pl.Current()) == f.Play.Song
 	playing := !t.mlocalPaused
-	if f.SongChanged || f.ListChanged || !same || fresh || !slices.Equal(entries, t.mshared) {
+	if f.SongChanged || f.ListChanged || !same || fresh || !sameMultiRoomSongs(entries, t.mshared) {
 		t.mshared = entries
 		a.pl.Share(tracks, nil, player.ModeLoop, 0, pos, playing)
 	}
@@ -797,9 +799,9 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 		follow, msg, err := ms.Operate(ctx, op)
 		if op.Type == music.MultiOpRemove && err == nil && follow == nil {
 			// A successful removal may be acknowledged without a queue.
-			// Refresh immediately, without treating a failed refresh as a failed removal.
+			// Refresh immediately under ctx, without treating a failed refresh as a failed removal.
 			var refreshErr error
-			follow, refreshErr = ms.Poll()
+			follow, refreshErr = ms.Refresh(ctx)
 			if errors.Is(refreshErr, together.ErrEnded) {
 				err = refreshErr
 			} else if refreshErr != nil {
@@ -893,6 +895,12 @@ func multiSongKey(s music.MultiRoomSong) string {
 		return s.BizID
 	}
 	return s.Song
+}
+
+func sameMultiRoomSongs(a, b []music.MultiRoomSong) bool {
+	return slices.EqualFunc(a, b, func(x, y music.MultiRoomSong) bool {
+		return x.Song == y.Song && x.BizID == y.BizID && x.RcmdUID == y.RcmdUID && x.System == y.System
+	})
 }
 
 func multiOpSongKey(op music.MultiSongOp) string {

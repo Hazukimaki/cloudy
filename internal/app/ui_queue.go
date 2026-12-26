@@ -294,15 +294,19 @@ func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, m
 		acts := a.songActions(curTr, music.Ref{})
 		if a.inMultiTogether() {
 			entry, hasEntry := roomEntry()
+			var roomActs []menuAction
 			if !ui.Untrack(playing) && a.togetherMultiCanTop() && hasEntry && entry.BizID != "" {
 				if a.togetherMultiTopped(entry) {
-					acts = append([][]menuAction{{{label: "已顶歌", icon: iconCheck, locked: "这首歌已经顶过啦"}}}, acts...)
+					roomActs = append(roomActs, menuAction{label: "已顶歌", icon: iconCheck, locked: "这首歌已经顶过啦"})
 				} else {
-					acts = append([][]menuAction{{{label: "顶歌", icon: iconNext, do: func() { a.togetherMultiTopSong(entry) }}}}, acts...)
+					roomActs = append(roomActs, menuAction{label: "顶歌", icon: iconNext, do: func() { a.togetherMultiTopSong(entry) }})
 				}
 			}
 			if hasEntry && !ui.Untrack(playing) && a.togetherMultiCanRemove(entry) {
-				acts = append([][]menuAction{{{label: "从房间待播移除", icon: iconX, danger: true, do: func() { a.togetherMultiRemoveSong(entry) }}}}, acts...)
+				roomActs = append(roomActs, menuAction{label: "从房间待播移除", icon: iconX, danger: true, do: func() { a.togetherMultiRemoveSong(entry) }})
+			}
+			if len(roomActs) > 0 {
+				acts = append([][]menuAction{roomActs}, acts...)
 			}
 			return acts
 		}

@@ -1,10 +1,14 @@
 package plugin
 
 import (
+	"crypto/aes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,40 +197,78 @@ func TestDevNetEaseMultiRemove(t *testing.T) {
 	}
 }
 
-// Inspect the built plugin's serialized fields just before transport, without a live account.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Decrypt the real EAPI params sent by the untouched built plugin to verify
+// REMOVE wire serialization without depending on bundler internals.
 func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(devNetEaseDir(t))); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "index.js")
-	js, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Probe a temporary copy only. The normal reply tests use the untouched bundle.
-	const marker = "const text = encodeFields({ ...data2, header, e_r: false }, numericKeys);"
-	if !strings.Contains(string(js), marker) {
-		t.Fatal("update the EAPI serialization probe for this plugin build")
-	}
-	const probe = `
-	if (path.endsWith("/multi/match/song/operate")) {
-	  const op = JSON.parse(text);
-	  return {code:200, data:{result:op.operate === 7 && op.songId === 300 && op.roomId === "room-1" && op.bizId === "99001" && op.checkToken === "token"}};
-	}`
-	if err := os.WriteFile(path, []byte(strings.Replace(string(js), marker, marker+probe, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLOUDY_DEV_NETEASE_PLUGIN", dir)
-	answerOffline(t, netAnswers{
+	const operatePath = "/eapi/listen/together/multi/match/song/operate"
+	var gotPayload string
+	base := netAnswers{
 		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
 		"ac.dun.163yun.com/v3/b":              `null([200,"x","token"]);`,
-	})
+	}
+	answerOffline(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != operatePath {
+			return base.RoundTrip(req)
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		vals, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, err
+		}
+		enc, err := hex.DecodeString(vals.Get("params"))
+		if err != nil || len(enc) == 0 || len(enc)%aes.BlockSize != 0 {
+			return nil, fmt.Errorf("invalid eapi params len=%d err=%v", len(enc), err)
+		}
+		block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
+		if err != nil {
+			return nil, err
+		}
+		plain := make([]byte, len(enc))
+		for i := 0; i < len(enc); i += aes.BlockSize {
+			block.Decrypt(plain[i:i+aes.BlockSize], enc[i:i+aes.BlockSize])
+		}
+		pad := int(plain[len(plain)-1])
+		if pad <= 0 || pad > aes.BlockSize || pad > len(plain) {
+			return nil, fmt.Errorf("invalid pkcs7 pad=%d", pad)
+		}
+		parts := strings.Split(string(plain[:len(plain)-pad]), "-36cd479b6b5-")
+		if len(parts) < 2 {
+			return nil, fmt.Errorf("unexpected eapi payload: %q", string(plain[:len(plain)-pad]))
+		}
+		gotPayload = parts[1]
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":200,"data":{"failedCode":0}}`)),
+			Request:    req,
+		}, nil
+	}))
 	p := devNetEase(t)
 	devNetEaseSignIn(t, p)
 	res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", music.MultiSongOp{Type: music.MultiOpRemove, Song: "300", BizID: "99001"})
 	if err != nil || !res.OK {
-		t.Fatalf("wrong removal request: %+v, %v", res, err)
+		t.Fatalf("wrong removal result: %+v, %v", res, err)
+	}
+	var op struct {
+		Operate    int    `json:"operate"`
+		SongID     int64  `json:"songId"`
+		RoomID     string `json:"roomId"`
+		BizID      string `json:"bizId"`
+		CheckToken string `json:"checkToken"`
+	}
+	if err := json.Unmarshal([]byte(gotPayload), &op); err != nil {
+		t.Fatalf("unmarshal decrypted eapi payload %q: %v", gotPayload, err)
+	}
+	if op.Operate != 7 || op.SongID != 300 || op.RoomID != "room-1" || op.BizID != "99001" || op.CheckToken != "token" {
+		t.Fatalf("decrypted removal request = %+v", op)
 	}
 }
 

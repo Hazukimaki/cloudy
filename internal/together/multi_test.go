@@ -80,6 +80,37 @@ func TestMultiSessionRequestOwnerChanged(t *testing.T) {
 	}
 }
 
+// Heartbeats omit inline RcmdName while status responses include it; alternating
+// between them must not emit spurious ListChanged updates.
+func TestMultiSessionIgnoresRcmdNameFlicker(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "1", BizID: "now", RcmdUID: "1", RcmdName: "房主"}
+	withName := music.MultiRoomSong{Song: "2", BizID: "b2", RcmdUID: "1", RcmdName: "房主"}
+	withoutName := music.MultiRoomSong{Song: "2", BizID: "b2", RcmdUID: "1"}
+	api := &fakeMultiAPI{
+		state: music.MultiRoomState{
+			Room:     &music.MultiRoom{ID: "room"},
+			Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{withName}, PlayedMS: 1000, DurationMS: 180000, Version: 1},
+		},
+		beat: music.MultiRoomBeat{
+			NextMS:   2000,
+			Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{withoutName}, PlayedMS: 1000, DurationMS: 180000, Version: 1},
+		},
+	}
+	s := NewMulti(api, "1", func() time.Time { return time.Unix(1700000000, 0) })
+	if _, _, ok, err := s.Restore(); err != nil || !ok {
+		t.Fatal("restore", err)
+	}
+	if f, err := s.Poll(); err != nil || f != nil {
+		t.Fatalf("heartbeat omitting RcmdName emitted follow %+v, err=%v", f, err)
+	}
+	// Refresh honors a cancelled context rather than hanging.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Refresh(ctx); err == nil {
+		t.Fatal("Refresh ignored cancelled context")
+	}
+}
+
 // Creating a multi-person room attaches its playback and tracks queue/song updates on poll.
 func TestMultiSessionCreatePollAndEnd(t *testing.T) {
 	now := time.Unix(1700000000, 0)
