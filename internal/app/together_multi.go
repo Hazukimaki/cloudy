@@ -261,11 +261,19 @@ func (a *app) togetherMultiCreate(tr *music.Track, invite string) {
 		invites = []string{invite}
 	}
 	t.busy = "create"
-	gen, ms := t.gen, t.ms
+	gen, account, ms := t.gen, a.accountGen, t.ms
 	songID := chosen.ID
 	go func() {
 		room, follow, err := ms.Create(songID, nil, pos, invites)
+		if errors.Is(err, together.ErrInRoom) {
+			if r, f, ok, rerr := ms.Restore(); rerr == nil && ok {
+				room, follow, err = r, f, nil
+			}
+		}
 		a.post(func() {
+			if account != a.accountGen {
+				return
+			}
 			a.togetherMultiCreated(gen, *chosen, invite, room, follow, err)
 		})
 	}()
@@ -306,14 +314,23 @@ func (a *app) togetherMultiJoin(link string) {
 		return
 	}
 	t.busy = "join"
-	gen, ms := t.gen, t.ms
+	gen, account, ms := t.gen, a.accountGen, t.ms
 	go func() {
 		room, follow, err := ms.Join(link)
+		restored := false
+		if err != nil && !errors.Is(err, music.ErrFollowRoom) && !errors.Is(err, music.ErrUnavailable) {
+			if r, f, ok, rerr := ms.Restore(); rerr == nil && ok {
+				room, follow, err, restored = r, f, nil, true
+			}
+		}
 		a.post(func() {
-			if gen != a.together.gen {
+			if gen != a.together.gen || account != a.accountGen {
 				return
 			}
 			a.together.busy = ""
+			if a.together.in {
+				return
+			}
 			switch {
 			case errors.Is(err, music.ErrFollowRoom):
 				a.say("together", "这是跟听房间的链接，暂不支持加入")
@@ -328,7 +345,11 @@ func (a *app) togetherMultiJoin(link string) {
 			default:
 				a.together.pasting, a.together.link, a.together.clip = false, "", ""
 				a.togetherMultiEnter(room, follow, false)
-				a.say("together", "已加入多人一起听")
+				if restored {
+					a.say("together", "已恢复当前进行中的多人一起听")
+				} else {
+					a.say("together", "已加入多人一起听")
+				}
 			}
 		})
 	}()
@@ -421,6 +442,7 @@ func (a *app) togetherMultiLeave() {
 func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.MultiFollow, quiet bool) {
 	t := &a.together
 	a.togetherStop()
+	t.pasting, t.link, t.clip = false, "", ""
 	t.in, t.multi, t.mroom, t.fresh, t.mlocalPaused = true, true, room, true, false
 	t.mredHeart = ""
 	t.mcur, t.mqueue = music.MultiRoomSong{}, nil

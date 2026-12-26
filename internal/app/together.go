@@ -50,6 +50,9 @@ type togetherState struct {
 	mlocalPaused bool
 	mpending     *together.MultiFollow // newest snapshot still missing track details
 	mresolving   bool
+	mrestoring   bool        // a silent multi-room restore probe is in flight
+	mrestoreAt   time.Time   // when openTogether last probed for an active multi room
+	restoreTimer *time.Timer // bounded retry timer for startup multi-room restore
 	mversion     int64
 	createMode   int // 0 = two-person, 1 = multi-person in the start panel
 
@@ -127,6 +130,15 @@ var newTogetherSession = func(me string) *together.Session {
 	return together.New(accountExtensions().Together, me, time.Now)
 }
 
+var (
+	togetherRestoreBackoff  = []time.Duration{2 * time.Second, 4 * time.Second}
+	togetherRestoreCooldown = 2 * time.Second
+	readClipboardText       = func() (string, error) {
+		d, err := mygo.Clipboard.ReadFormat(transfer.Text)
+		return string(d), err
+	}
+)
+
 // togetherSignedIn leaves the room of the account before, here only, and
 // finds the room the new one is in already, as after a restart.
 func (a *app) togetherSignedIn(prof *music.Account) {
@@ -141,30 +153,104 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 		t.s = newTogetherSession(prof.ID)
 	}
 	t.ms = newMultiTogetherSession(prof.ID)
-	gen, s, ms := t.gen, t.s, t.ms
-	go func() {
-		// Check multi-person first: NetEase's two-person status endpoint can
-		// also report an active multi-person room, whereas multi status only
-		// matches genuine multi-person rooms.
-		if ms != nil {
-			if mroom, mfollow, ok, _ := ms.Restore(); ok {
-				a.post(func() {
-					if gen == a.together.gen && !a.together.in {
-						a.togetherMultiEnter(mroom, mfollow, true)
-					}
-				})
-				return
-			}
-		}
-		if s != nil {
+	a.restoreTogetherStartup(t.gen, a.accountGen, 0)
+}
+
+func (a *app) restoreTogetherStartup(gen, account, attempt int) {
+	t := &a.together
+	if gen != t.gen || account != a.accountGen || t.in || (t.ms == nil && t.s == nil) {
+		return
+	}
+	s, ms := t.s, t.ms
+	if ms == nil {
+		go func() {
 			if room, ok, _ := s.Restore(); ok {
-				a.post(func() {
-					if gen == a.together.gen && !a.together.in {
+				a.onMain(func() {
+					if gen == a.together.gen && account == a.accountGen && !a.together.in && a.together.busy == "" {
 						a.togetherEnter(room, true)
 					}
 				})
 			}
+		}()
+		return
+	}
+	if t.mrestoring {
+		a.scheduleTogetherRestore(gen, account, attempt)
+		return
+	}
+	t.mrestoring = true
+	go func() {
+		// Check multi-person first: NetEase's two-person status endpoint can
+		// also report an active multi-person room, whereas multi status only
+		// matches genuine multi-person rooms. Fall back to two-person only
+		// when multi status explicitly succeeds with no active room.
+		mroom, mfollow, ok, err := ms.Restore()
+		var room together.Room
+		var twoOK bool
+		if err == nil && !ok && s != nil {
+			room, twoOK, _ = s.Restore()
 		}
+		a.onMain(func() {
+			if gen != a.together.gen || account != a.accountGen {
+				return
+			}
+			a.together.mrestoring = false
+			if a.together.in {
+				return
+			}
+			switch {
+			case err == nil && ok:
+				if a.together.busy == "" {
+					a.togetherMultiEnter(mroom, mfollow, true)
+				}
+			case err != nil:
+				a.scheduleTogetherRestore(gen, account, attempt)
+			case twoOK && a.together.busy == "":
+				a.togetherEnter(room, true)
+			}
+		})
+	}()
+}
+
+func (a *app) scheduleTogetherRestore(gen, account, attempt int) {
+	t := &a.together
+	if t.restoreTimer != nil {
+		t.restoreTimer.Stop()
+		t.restoreTimer = nil
+	}
+	if (a.win == nil && a.testMain == nil) || t.in || attempt >= len(togetherRestoreBackoff) {
+		return
+	}
+	delay := togetherRestoreBackoff[attempt]
+	t.restoreTimer = time.AfterFunc(delay, func() {
+		a.onMain(func() {
+			a.restoreTogetherStartup(gen, account, attempt+1)
+		})
+	})
+}
+
+func (a *app) probeMultiTogetherRestore(now time.Time) {
+	t := &a.together
+	if isolatedProfile || t.in || t.busy != "" || t.ms == nil || t.mrestoring {
+		return
+	}
+	if !t.mrestoreAt.IsZero() && now.Sub(t.mrestoreAt) < togetherRestoreCooldown {
+		return
+	}
+	t.mrestoring = true
+	t.mrestoreAt = now
+	gen, account, ms := t.gen, a.accountGen, t.ms
+	go func() {
+		mroom, mfollow, ok, err := ms.Restore()
+		a.onMain(func() {
+			if gen != a.together.gen || account != a.accountGen {
+				return
+			}
+			a.together.mrestoring = false
+			if err == nil && ok && !a.together.in && a.together.busy == "" {
+				a.togetherMultiEnter(mroom, mfollow, true)
+			}
+		})
 	}()
 }
 
@@ -172,11 +258,15 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 func (a *app) togetherStop() {
 	t := &a.together
 	t.sent, t.invite = nil, nil
+	if t.restoreTimer != nil {
+		t.restoreTimer.Stop()
+		t.restoreTimer = nil
+	}
 	if t.chat.timer != nil {
 		t.chat.timer.Stop()
 	}
 	t.chat = roomChat{}
-	t.mpending, t.mresolving, t.mversion = nil, false, 0
+	t.mpending, t.mresolving, t.mrestoring, t.mversion = nil, false, false, 0
 	if t.stop != nil {
 		close(t.stop)
 		t.stop = nil
@@ -768,6 +858,10 @@ func (a *app) togetherPolled(gen int, f *together.Follow, err error, room togeth
 // onMain runs fn on the main thread, redrawing nothing: without a window,
 // as in tests, it drops fn.
 func (a *app) onMain(fn func()) {
+	if a.testMain != nil {
+		a.testMain(fn)
+		return
+	}
 	if a.win != nil {
 		mygo.RunOnMain(fn)
 	}
@@ -1052,9 +1146,10 @@ func (a *app) openTogether(tr *music.Track) {
 	}
 	t.clip = ""
 	if !t.in {
-		if d, err := mygo.Clipboard.ReadFormat(transfer.Text); err == nil {
-			t.clip = togetherCandidate(string(d))
+		if text, err := readClipboardText(); err == nil {
+			t.clip = togetherCandidate(text)
 		}
+		a.probeMultiTogetherRestore(time.Now())
 	}
 	a.loadTogetherFriends()
 	a.redraw()
