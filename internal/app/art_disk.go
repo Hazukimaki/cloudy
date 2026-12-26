@@ -35,7 +35,7 @@ var otherCacheLimits = []struct {
 	{500, "500 MB"},
 	{1024, "1 GB"},
 	{2048, "2 GB"},
-	{5120, "5 GB"},
+	{otherCacheMost, "5 GB"},
 	{cacheUnlimited, "无限"},
 }
 

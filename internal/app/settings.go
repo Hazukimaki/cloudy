@@ -809,7 +809,15 @@ var qualityLevels = []struct{ level, label string }{
 	{"jymaster", "超清母带"},
 }
 
+// cacheUnlimited is the limit, in megabytes, of a cache that has none.
 const cacheUnlimited = -1
+
+// cacheMost and otherCacheMost are the largest limits there are to choose, in
+// megabytes, short of none.
+const (
+	cacheMost      = 51200
+	otherCacheMost = 5120
+)
 
 // cacheLimits are the sizes the song cache may take, in megabytes.
 var cacheLimits = []struct {
@@ -822,7 +830,7 @@ var cacheLimits = []struct {
 	{5120, "5 GB"},
 	{10240, "10 GB"},
 	{20480, "20 GB"},
-	{51200, "50 GB"},
+	{cacheMost, "50 GB"},
 	{cacheUnlimited, "无限"},
 }
 
