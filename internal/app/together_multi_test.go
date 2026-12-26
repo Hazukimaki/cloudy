@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/plugin"
 	"github.com/nya-owo/cloudy/internal/together"
 )
 
@@ -363,5 +364,48 @@ func TestTogetherMultiPanelInteractions(t *testing.T) {
 			t.Fatal("timed out waiting for MultiOpTop")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+// In development builds, CLOUDY_DEV_NETEASE_PLUGIN loads the unsigned local
+// NetEase plugin ahead of the bundled copy and exposes MultiTogether.
+func TestDiscoverDevNetEasePlugin(t *testing.T) {
+	devDir, err := filepath.Abs(filepath.Join("..", "..", "dev", "cloudy-netease-multi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(devDir, "plugin.json")); err != nil {
+		t.Skip("dev/cloudy-netease-multi absent")
+	}
+	t.Setenv("CLOUDY_DEV_NETEASE_PLUGIN", devDir)
+
+	dir := t.TempDir()
+	data := t.TempDir()
+	if err := bundledNetEase.Settle(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	reg := &music.Sources{}
+	installed, err := discoverPlugins(dir, data, plugin.Host{
+		Sources: reg,
+		Secrets: &memorySecrets{},
+	})
+	if err != nil {
+		t.Fatalf("discoverPlugins: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, p := range installed {
+			p.Close()
+		}
+	})
+	p := installed[music.NetEase]
+	if p == nil {
+		t.Fatal("dev NetEase plugin was not registered")
+	}
+	if p.Ext().MultiTogether == nil {
+		t.Fatal("dev NetEase plugin missing MultiTogether extension (fell back to bundled?)")
+	}
+	src, err := reg.Of(music.Ref{Source: music.NetEase})
+	if err != nil || src != p {
+		t.Fatalf("registry source = %v (err %v), want dev plugin %v", src, err, p)
 	}
 }

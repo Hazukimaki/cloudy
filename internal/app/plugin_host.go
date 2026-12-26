@@ -214,10 +214,13 @@ func devNetEasePluginDir() string {
 }
 
 func claimsNetEase(info music.Info, m plugin.Manifest) bool {
-	if info.ID != music.NetEase || m.Cloudy.Claims != music.NetEase {
+	if info.ID != music.NetEase {
 		return false
 	}
-	return info.Official || devNetEasePluginDir() != ""
+	if devNetEasePluginDir() != "" {
+		return true
+	}
+	return info.Official && m.Cloudy.Claims == music.NetEase
 }
 
 // claimAccount lets p take NetEase's route: only the official plugin may,
@@ -351,10 +354,13 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 	}
 	if devDir := devNetEasePluginDir(); devDir != "" {
 		if p, err := plugin.Load(devDir, data, h); err == nil {
-			if h.Register == nil || h.Register(p) {
+			if installed[p.Info().ID] == nil && (h.Register == nil || h.Register(p)) {
 				installed[p.Info().ID] = p
-			} else {
+			}
+			if installed[p.Info().ID] != p {
 				p.Close()
+			} else {
+				log.Printf("plugin: loaded dev NetEase plugin from %s (multiTogether=%v)", devDir, p.Ext().MultiTogether != nil)
 			}
 		} else {
 			log.Printf("plugin: dev NetEase plugin %s: %v", devDir, err)
