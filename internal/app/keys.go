@@ -25,8 +25,8 @@ type shortcutAction struct {
 // computer. A custom key in the settings replaces the defaults.
 var shortcutActions = []shortcutAction{
 	{"play", "播放/暂停", []string{"Ctrl+Alt+P", "Ctrl+Alt+Space", "Ctrl+Alt+Home"}, func(a *app) { a.pl.TogglePlay() }},
-	{"next", "下一首", []string{"Ctrl+Alt+Right"}, func(a *app) { a.pl.Next() }},
-	{"prev", "上一首", []string{"Ctrl+Alt+Left"}, func(a *app) { a.pl.Prev() }},
+	{"next", "下一首", []string{"Ctrl+Alt+Right"}, func(a *app) { a.controlNext() }},
+	{"prev", "上一首", []string{"Ctrl+Alt+Left"}, func(a *app) { a.controlPrev() }},
 	// No key of its own: one more would take another from the listener's
 	// other apps. They choose one (a viewer, 2026-12-11).
 	{"again", "再听一遍", nil, func(a *app) { a.toggleAgain() }},
@@ -484,7 +484,7 @@ func (a *app) seekKeys() {
 // its start, and on past its end stops short of it, which would end the
 // song as the keys are held.
 func (a *app) seekBy(d time.Duration) {
-	if a.pl.Current() == nil {
+	if a.pl.Current() == nil || a.inMultiTogether() {
 		return
 	}
 	dur := a.pl.Duration()
@@ -492,5 +492,5 @@ func (a *app) seekBy(d time.Duration) {
 	if dur > 0 {
 		to = min(to, max(dur-time.Second, 0))
 	}
-	a.pl.Seek(to)
+	a.controlSeek(to)
 }

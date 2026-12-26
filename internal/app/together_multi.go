@@ -34,6 +34,164 @@ func (a *app) inMultiTogether() bool {
 	return a.together.in && a.together.multi
 }
 
+// togetherMultiIsHost reports whether the signed-in listener is the creator/host
+// of the active multi-person room.
+func (a *app) togetherMultiIsHost() bool {
+	t := &a.together
+	return t.in && t.multi && a.profile != nil && t.mroom.Creator != "" && t.mroom.Creator == a.profile.ID
+}
+
+// togetherMultiCanSwitch reports whether the listener may switch songs in the
+// active multi-person room.
+func (a *app) togetherMultiCanSwitch() bool {
+	return a.togetherMultiIsHost() && a.together.mroom.Permission.SwitchSong
+}
+
+// togetherMultiCanTop reports whether the listener may top/promote queued songs
+// in the active multi-person room.
+func (a *app) togetherMultiCanTop() bool {
+	return a.togetherMultiIsHost() && a.together.mroom.Permission.TopSong
+}
+
+// togetherMultiCanAdd reports whether the listener may request/add songs in the
+// active multi-person room.
+func (a *app) togetherMultiCanAdd() bool {
+	t := &a.together
+	return t.in && t.multi && (a.togetherMultiIsHost() || t.mroom.Permission.AddSong)
+}
+
+// controlNext advances to the next track, routing through the multi-person room
+// when active so non-hosts cannot desync local playback.
+func (a *app) controlNext() {
+	if a.inMultiTogether() {
+		if a.togetherMultiCanSwitch() {
+			a.togetherMultiSwitchSong()
+		} else {
+			a.say("together", "仅房主可切歌")
+		}
+		return
+	}
+	a.pl.Next()
+}
+
+// controlPrev goes to the previous track, disabled in multi-person rooms whose
+// server-driven queue only moves forward.
+func (a *app) controlPrev() {
+	if a.inMultiTogether() {
+		a.say("together", "多人一起听不支持上一首")
+		return
+	}
+	a.pl.Prev()
+}
+
+// controlCycleMode cycles playback mode, disabled in multi-person rooms.
+func (a *app) controlCycleMode() {
+	if a.inMultiTogether() {
+		a.say("together", "多人一起听由房间队列控制播放顺序")
+		return
+	}
+	a.say("mode", a.pl.CycleMode().Name())
+}
+
+// controlSeek seeks within the current track, disabled in multi-person rooms
+// because playback progress is strictly synchronized by the server.
+func (a *app) controlSeek(to time.Duration) {
+	if a.inMultiTogether() {
+		return
+	}
+	a.pl.Seek(to)
+}
+
+// togetherMultiQueueEntry looks up songID in the room's upcoming queue.
+func (a *app) togetherMultiQueueEntry(songID string) (int, music.MultiRoomSong, bool) {
+	for i, ms := range a.together.mqueue {
+		if ms.Song == songID {
+			return i, ms, true
+		}
+	}
+	return -1, music.MultiRoomSong{}, false
+}
+
+// togetherMultiPlayQueued lets the host switch the room to a queued song by
+// topping it (if needed) and then switching.
+func (a *app) togetherMultiPlayQueued(songID string) {
+	if !a.inMultiTogether() {
+		return
+	}
+	if !a.togetherMultiCanSwitch() {
+		a.say("together", "仅房主可切歌")
+		return
+	}
+	idx, entry, ok := a.togetherMultiQueueEntry(songID)
+	if !ok {
+		a.togetherMultiSwitchSong()
+		return
+	}
+	if idx == 0 || entry.BizID == "" {
+		a.togetherMultiSwitchSong()
+		return
+	}
+	// Promote entry to the top of the room queue, then switch to it.
+	t := &a.together
+	if t.ms == nil || t.busy != "" {
+		return
+	}
+	cur := t.mcur
+	t.busy = "op"
+	gen, ms := t.gen, t.ms
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		follow, msg, err := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpTop, Song: entry.Song, BizID: entry.BizID})
+		if err == nil && cur.Song != "" {
+			if f2, m2, err2 := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpSwitch, Song: cur.Song, BizID: cur.BizID}); err2 == nil {
+				if f2 != nil {
+					follow = f2
+				}
+				if m2 != "" {
+					msg = m2
+				}
+			} else {
+				err, msg = err2, m2
+			}
+		}
+		room, hasRoom := ms.Room()
+		a.post(func() {
+			if gen != a.together.gen || !a.together.in || !a.together.multi {
+				return
+			}
+			a.together.busy = ""
+			if hasRoom {
+				a.together.mroom = room
+			}
+			if follow != nil {
+				a.togetherMultiFollow(gen, follow, false)
+			}
+			if err != nil {
+				if errors.Is(err, together.ErrEnded) {
+					end := togetherEnd{partner: "多人一起听", left: true, songs: int64(a.together.songs)}
+					a.togetherLeft(end)
+					return
+				}
+				if msg == "" {
+					msg = music.Reason(err)
+				}
+				if msg == "" {
+					msg = "切歌失败，稍后再试"
+				}
+				a.say("together", msg)
+				return
+			}
+			if msg != "" {
+				a.say("together", msg)
+			} else {
+				a.say("together", "已切歌")
+			}
+		})
+	}()
+	a.redraw()
+}
+
 // isMultiTogetherLink reports whether link is an explicit multi-person share URL.
 func isMultiTogetherLink(raw string) bool {
 	u, err := url.Parse(raw)
@@ -54,33 +212,35 @@ func (a *app) togetherMultiCreate(tr *music.Track, invite string) {
 	if t.ms == nil || t.busy != "" || t.in {
 		return
 	}
+	var chosen *music.Track
 	if tr != nil && shareable(tr) {
-		if cur := a.pl.Current(); cur == nil || cur.Ref() != tr.Ref() {
-			a.pl.PlayNow(*tr)
-		}
+		copyTr := *tr
+		chosen = &copyTr
+	} else if cur := a.pl.Current(); shareable(cur) {
+		copyCur := *cur
+		chosen = &copyCur
 	}
-	l := a.togetherLocal()
-	if l.Song == "" {
+	if chosen == nil {
 		a.say("together", "这首歌不能一起听，换一首"+accountSourceName()+"上的歌试试")
 		return
 	}
-	var nextSongs []string
-	for _, id := range l.Queue {
-		if id != "" && id != l.Song {
-			nextSongs = append(nextSongs, id)
-			if len(nextSongs) >= 20 {
-				break
-			}
-		}
+	// Clear every song in the playback queue except the selected song.
+	pos := time.Duration(0)
+	if cur := a.pl.Current(); cur != nil && cur.Ref() == chosen.Ref() {
+		pos = a.pl.Position()
 	}
+	t.applying = true
+	a.pl.Share([]music.Track{*chosen}, nil, player.ModeLoop, 0, pos, true)
+	t.applying = false
 	var invites []string
 	if invite != "" {
 		invites = []string{invite}
 	}
 	t.busy = "create"
 	gen, ms := t.gen, t.ms
+	songID := chosen.ID
 	go func() {
-		room, follow, err := ms.Create(l.Song, nextSongs, l.Position, invites)
+		room, follow, err := ms.Create(songID, nil, pos, invites)
 		a.post(func() {
 			if gen != a.together.gen {
 				return

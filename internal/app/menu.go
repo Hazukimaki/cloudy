@@ -57,12 +57,12 @@ func (a *app) setMenu() {
 		}},
 		{Label: "控制", Submenu: []*mygo.MenuItem{
 			{Label: "播放/暂停", Click: run(func() { a.pl.TogglePlay() })},
-			{Label: "下一首", Accelerator: "CmdOrCtrl+Right", Click: run(func() { a.pl.Next() })},
-			{Label: "上一首", Accelerator: "CmdOrCtrl+Left", Click: run(func() { a.pl.Prev() })},
+			{Label: "下一首", Accelerator: "CmdOrCtrl+Right", Click: run(func() { a.controlNext() })},
+			{Label: "上一首", Accelerator: "CmdOrCtrl+Left", Click: run(func() { a.controlPrev() })},
 			mygo.Separator(),
 			{Label: "喜欢/取消喜欢", Accelerator: "CmdOrCtrl+D", Click: run(a.likeCurrent)},
 			mygo.Separator(),
-			{Label: "切换播放模式", Click: run(func() { a.say("mode", a.pl.CycleMode().Name()) })},
+			{Label: "切换播放模式", Click: run(func() { a.controlCycleMode() })},
 			mygo.Separator(),
 			{Label: "正在播放", Accelerator: "CmdOrCtrl+L", Click: run(func() {
 				a.showMain()

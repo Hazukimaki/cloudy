@@ -45,29 +45,50 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		ui.Row().Style(s.Height(36), s.Shrink(0), s.PaddingX(10), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				q := queue()
-				return fmt.Sprintf("共 %d 首 · 接下来 %d 首", len(q.order), len(q.order)-max(q.at, 0)-1)
-			}).Style(s.FontSize(12), s.TextColor(look.head), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip("拖动歌曲可调整顺序")
-			// A playlist of theirs onto the end of the queue. The playlists
-			// open in a drawer under the head, not a menu: over the queue's
-			// pane a menu's press closed the pane, and the menu with it,
-			// before it chose.
-			iconButton(iconPlus, 14, look.text, "添加歌单到播放列表").Style(square(28), s.When(now(func() bool { return a.queueAdding }), s.Background(look.hover))).
-				OnClick(func() {
-					if a.profile == nil {
-						a.more.queue.open = false
-						a.toast = "登录后才能添加歌单"
-						a.openLogin()
-						return
+				base := fmt.Sprintf("共 %d 首 · 接下来 %d 首", len(q.order), len(q.order)-max(q.at, 0)-1)
+				if a.inMultiTogether() {
+					if a.togetherMultiIsHost() {
+						return base + " · 房主"
 					}
-					a.queueAdding = !a.queueAdding
+					return base + " · 仅房主可操作"
+				}
+				return base
+			}).Style(s.FontSize(12), s.TextColor(look.head), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(now(func() string {
+				if a.inMultiTogether() {
+					if a.togetherMultiIsHost() {
+						return "房主可点击切歌或拖动顶歌"
+					}
+					return "多人一起听中，仅房主可管理播放列表"
+				}
+				return "拖动歌曲可调整顺序"
+			}))
+			// In multi-person rooms the shared queue is server-driven: hide local
+			// bulk-add and clear actions so listeners don't fight the room state.
+			when(func() bool { return !a.inMultiTogether() }, func() {
+				// A playlist of theirs onto the end of the queue. The playlists
+				// open in a drawer under the head, not a menu: over the queue's
+				// pane a menu's press closed the pane, and the menu with it,
+				// before it chose.
+				iconButton(iconPlus, 14, look.text, "添加歌单到播放列表").Style(square(28), s.When(now(func() bool { return a.queueAdding }), s.Background(look.hover))).
+					OnClick(func() {
+						if a.profile == nil {
+							a.more.queue.open = false
+							a.toast = "登录后才能添加歌单"
+							a.openLogin()
+							return
+						}
+						a.queueAdding = !a.queueAdding
+					})
+				pillButton(nil, "清空待播", look.pill, look.text).Tooltip("清空整个播放列表，正在播放的歌曲也会停止").OnClick(func() {
+					a.queueAdding = false
+					pl.Clear()
+					a.toast = "已清空播放列表"
 				})
-			pillButton(nil, "清空待播", look.pill, look.text).Tooltip("清空整个播放列表，正在播放的歌曲也会停止").OnClick(func() {
-				a.queueAdding = false
-				pl.Clear()
-				a.toast = "已清空播放列表"
 			})
 		})
-		a.queueAddDrawer(look)
+		when(func() bool { return !a.inMultiTogether() }, func() {
+			a.queueAddDrawer(look)
+		})
 	})
 
 	// Keyed by the song: removing one shifts the indices of those after it.
@@ -104,7 +125,7 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		// n is where the song is in the order, -1 once it is not there.
 		n := func() int {
 			q, n := queue(), rows.index(at.Index())
-			if n >= len(q.order) || q.tracks[q.order[n]].Key() != r.key {
+			if n < 0 || n >= len(q.order) || q.tracks[q.order[n]].Key() != r.key {
 				return -1
 			}
 			return n
@@ -128,6 +149,25 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 	})
 	// Dragged, the rows move in the play order; the song playing plays on.
 	list.Reorder(func(moved []int, to int) {
+		if a.inMultiTogether() {
+			if !a.togetherMultiCanTop() {
+				a.say("together", "仅房主可调整播放顺序")
+				return
+			}
+			if len(moved) > 0 {
+				row := moved[0]
+				if row >= 0 && row < len(rows.rows.Peek()) && rows.rows.Peek()[row].gone == 0 {
+					idx := ui.Untrack(func() int { return rows.index(row) })
+					q := queue()
+					if idx >= 0 && idx < len(q.order) {
+						if _, entry, ok := a.togetherMultiQueueEntry(q.tracks[q.order[idx]].ID); ok {
+							a.togetherMultiTopSong(entry)
+						}
+					}
+				}
+			}
+			return
+		}
 		var songs []int
 		for _, row := range moved {
 			if rows.rows.Peek()[row].gone == 0 {
@@ -155,24 +195,52 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 // inHand is whether it is dragged, and moving whether any row is.
 func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, moving func() bool, look queueLook, rowH, coverSize float32) {
 	pl := a.pl
-	remove := func() { pl.RemoveAt(ui.Untrack(n)) }
+	remove := func() {
+		if a.inMultiTogether() {
+			return
+		}
+		if idx := ui.Untrack(n); idx >= 0 {
+			pl.RemoveAt(idx)
+		}
+	}
 	row := ui.ButtonBase().FocusRing(false).Label(func() string { return tr().Name }).OnClick(func() {
 		if ui.Untrack(playing) {
 			return
 		}
-		tr := tr()
+		curTr := tr()
+		if a.inMultiTogether() {
+			if !a.togetherMultiCanSwitch() {
+				a.say("together", "仅房主可切歌")
+				return
+			}
+			a.togetherMultiPlayQueued(curTr.ID)
+			return
+		}
+		idx := ui.Untrack(n)
 		order, _ := pl.PlayOrder()
-		at := order[ui.Untrack(n)]
-		if !tr.Unavailable || tr.Source != accountSource() {
+		if idx < 0 || idx >= len(order) {
+			return
+		}
+		at := order[idx]
+		if !curTr.Unavailable || curTr.Source != accountSource() {
 			pl.Jump(at)
 			return
 		}
 		// It may play now, a membership renewed: the player takes the
 		// answer by ID.
-		a.playGrey([]music.Track{*tr}, 0, func(music.Track) { pl.Jump(at) })
+		a.playGrey([]music.Track{*curTr}, 0, func(music.Track) { pl.Jump(at) })
 	})
 	a.contextMenu(row, look.dark, func() [][]menuAction {
-		acts := a.songActions(tr(), music.Ref{})
+		curTr := tr()
+		acts := a.songActions(curTr, music.Ref{})
+		if a.inMultiTogether() {
+			if !ui.Untrack(playing) && a.togetherMultiCanTop() {
+				if _, entry, ok := a.togetherMultiQueueEntry(curTr.ID); ok && entry.BizID != "" {
+					acts = append([][]menuAction{{{label: "顶歌", icon: iconNext, do: func() { a.togetherMultiTopSong(entry) }}}}, acts...)
+				}
+			}
+			return acts
+		}
 		if !ui.Untrack(playing) {
 			acts = append([][]menuAction{{{label: "从待播清单移除", icon: iconX, do: remove}}}, acts...)
 		}
@@ -203,9 +271,9 @@ func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, m
 			ui.Text("不能共享").Style(s.FontSize(10.5), s.Padding(2, 8), s.Radius(999), s.Background(look.hover), s.TextColor(look.time), s.Shrink(0))
 		})
 		ui.Text(func() string { return clock(tr().Length()) }).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(look.time))
-		// 播放中的歌曲不可移除，但仍保留操作区，让各行时长对齐。
-		reveal(ui.Box().Style(square(26), s.Shrink(0)), func() bool { return hovered.Get() && !moving() }).Children(func() {
-			ui.Show(func() bool { return !playing() }, func() {
+		// 播放中的歌曲或多人一起听队列不可直接移除，保留操作区让各行时长对齐。
+		reveal(ui.Box().Style(square(26), s.Shrink(0)), func() bool { return hovered.Get() && !moving() && !a.inMultiTogether() }).Children(func() {
+			ui.Show(func() bool { return !playing() && !a.inMultiTogether() }, func() {
 				iconButton(iconX, 12, look.artist, "从待播清单移除").Style(square(26)).OnClick(remove)
 			})
 		})

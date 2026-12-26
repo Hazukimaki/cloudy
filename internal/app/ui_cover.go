@@ -221,9 +221,9 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 		// Gone: the next cover comes in from the other side.
 		dir := cs.flung
 		if dir > 0 {
-			pl.Next()
+			a.controlNext()
 		} else {
-			pl.Prev()
+			a.controlPrev()
 		}
 		come(float32(dir)*coverFar, true)
 	})

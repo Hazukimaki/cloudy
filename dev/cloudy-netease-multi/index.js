@@ -4297,7 +4297,7 @@ function toMultiState(data) {
     onlineSeconds: milliseconds(data?.realOnlineTime),
     room: {
       id: roomID(snap.roomId),
-      creator: optionalID(info.creatorId),
+      creator: optionalID(info.creatorId) || optionalID((agg.onlineUserInfos ?? []).find((u) => u?.owner)?.uid) || optionalID(info.firstUserId),
       type: info.roomType ?? "",
       closed: info.roomClosed === true || roomStatus === 2 || roomStatus === 3,
       onlineCount: Math.max(Number(agg.onlineNums ?? 0), users.length),
@@ -4360,7 +4360,7 @@ var multiTogether = {
     return withCall(args, async (call) => toMultiState(await multiCall(call, "multi/match/status/get")));
   },
   create(args) {
-    return withCall(args, async (call) => {
+    return withCall(args, async (call, self) => {
       const song = id(args.song);
       const nextIds = (args.nextSongs ?? []).map(id).slice(0, 50);
       const invite = (args.invite ?? []).map(id);
@@ -4387,6 +4387,7 @@ var multiTogether = {
       }
       const st = toMultiState(data);
       if (!st.room?.id) throw fail("unavailable", "Invalid NetEase multi room");
+      if (!st.room.creator && self) st.room.creator = self;
       return st;
     });
   },
@@ -4421,6 +4422,7 @@ var multiTogether = {
         throw fail("refused", data.failedMessage || data.message || "加入多人房间失败");
       const st = toMultiState(data);
       if (!st.room?.id) throw fail("unavailable", "Invalid NetEase multi room");
+      if (!st.room.creator && inviter) st.room.creator = inviter;
       return st;
     });
   },

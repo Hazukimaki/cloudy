@@ -55,12 +55,24 @@ func (a *app) nScrubber(l *live, st *scrubState, ticks func() int, track, fill, 
 	dur := from(l, func() float64 { return max(pl.Duration().Seconds(), 1) })
 	at := ui.NewSignal(0.0)
 	over, held, px := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(float32(0))
-	seek := func() { pl.Seek(secs(min(at.Peek(), max(0, pl.Duration().Seconds()-1)))) }
+	seek := func() { a.controlSeek(secs(min(at.Peek(), max(0, pl.Duration().Seconds()-1)))) }
+	locked := from(l, a.inMultiTogether)
 
 	bar := ui.SliderBase(at, 0, dur).Label("播放进度").FocusRing(false).
-		OnHover(over.Set).
+		OnHover(func(in bool) {
+			if a.inMultiTogether() {
+				over.Set(false)
+				return
+			}
+			over.Set(in)
+		}).
 		OnPointerMove(func(x, _ float32) { px.Set(x) }).
 		OnPress(func(down bool) {
+			if a.inMultiTogether() {
+				held.Set(false)
+				st.held, st.active = false, false
+				return
+			}
 			held.Set(down)
 			st.held, st.active = down, down
 			if !down {
@@ -71,6 +83,11 @@ func (a *app) nScrubber(l *live, st *scrubState, ticks func() int, track, fill, 
 			}
 		}).
 		OnChange(func() {
+			if a.inMultiTogether() {
+				at.Set(pl.Position().Seconds())
+				st.v = at.Peek()
+				return
+			}
 			st.v = at.Peek()
 			if !st.held {
 				seek() // by the keys
@@ -78,10 +95,15 @@ func (a *app) nScrubber(l *live, st *scrubState, ticks func() int, track, fill, 
 			}
 		})
 	// It takes hold scrubTouch over and under what it takes up, as scrubber.
-	bar.Style(s.Height(height+2*scrubTouch), s.Margin(-scrubTouch, 0), s.Cursor(s.CursorPointer))
+	bar.Style(s.Height(height+2*scrubTouch), s.Margin(-scrubTouch, 0), s.Dynamic(func() s.Attr {
+		if locked() {
+			return s.Cursor(s.CursorDefault)
+		}
+		return s.Cursor(s.CursorPointer)
+	}))
 	ui.Watch(func() float64 {
 		ticks()
-		if held.Get() {
+		if held.Get() && !locked() {
 			return at.Get()
 		}
 		return pl.Position().Seconds()
@@ -90,7 +112,7 @@ func (a *app) nScrubber(l *live, st *scrubState, ticks func() int, track, fill, 
 		at.Set(v)
 	})
 
-	hot := func() bool { return over.Get() || held.Get() }
+	hot := func() bool { return !locked() && (over.Get() || held.Get()) }
 	thick := ui.AnimateTo(func() float32 {
 		if hot() {
 			return 6
@@ -159,15 +181,32 @@ func (a *app) nTransport(l *live, color, dim, on func() s.Color, size float32) u
 	pl := a.pl
 	return ui.Row().Style(s.Gap(size*0.5), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		mode := from(l, pl.Mode)
+		inMulti := from(l, a.inMultiTogether)
+		canNext := from(l, func() bool { return !a.inMultiTogether() || a.togetherMultiCanSwitch() })
 		a.nIconButton(func() *ui.SVG { return modeIcon(mode()) }, just(size*0.62), func() s.Color {
-			if mode() == player.ModeOrder {
+			if inMulti() || mode() == player.ModeOrder {
 				return dim()
 			}
 			return on()
-		}, func() string { return mode().Name() }, a.did(func() { a.say("mode", pl.CycleMode().Name()) }))
-		a.nIconButton(just(iconPrev), just(size*0.85), color, says("上一首"), a.did(pl.Prev))
+		}, func() string {
+			if inMulti() {
+				return "多人一起听由房间队列控制"
+			}
+			return mode().Name()
+		}, a.did(a.controlCycleMode)).Style(s.When(inMulti, s.Opacity(0.32)))
+		a.nIconButton(just(iconPrev), just(size*0.85), color, func() string {
+			if inMulti() {
+				return "多人一起听不支持上一首"
+			}
+			return "上一首"
+		}, a.did(a.controlPrev)).Style(s.When(inMulti, s.Opacity(0.32)))
 		a.nPlayButton(l, just(size*1.25), color)
-		a.nIconButton(just(iconNext), just(size*0.85), color, says("下一首"), a.did(pl.Next))
+		a.nIconButton(just(iconNext), just(size*0.85), color, func() string {
+			if inMulti() && !canNext() {
+				return "仅房主可切歌"
+			}
+			return "下一首"
+		}, a.did(a.controlNext)).Style(s.When(func() bool { return !canNext() }, s.Opacity(0.32)))
 		// As wide as the mode's button, for play to stay in the middle.
 		ui.Box().Style(s.Width(size*0.62+16), s.Height(1))
 	})

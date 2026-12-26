@@ -55,7 +55,7 @@ func (a *app) captionsPane(v *npView) {
 					}
 					return cur
 				},
-				seek: func(to time.Duration) { pl.Seek(to) },
+				seek: func(to time.Duration) { a.controlSeek(to) },
 				style: func(ui.Rect) linesStyle {
 					return linesStyle{size: 24, weight: 700, lineHeight: 1.4, right: 8, foot: v.h() * 0.5}
 				},

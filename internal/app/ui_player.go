@@ -459,19 +459,36 @@ func (a *app) transportRow(color, dim, on func() style.Color, size float32, noMo
 	l, pl := here(), a.pl
 	row = ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		mode := from(l, pl.Mode)
+		inMulti := from(l, a.inMultiTogether)
+		canNext := from(l, func() bool { return !a.inMultiTogether() || a.togetherMultiCanSwitch() })
 		withMode := func() bool { return !noMode() }
 		ui.Show(withMode, func() {
 			// One button goes through the modes, lit but in order.
 			iconButton(func() *ui.SVG { return modeIcon(mode()) }, size*0.62, func() style.Color {
-				if mode() == player.ModeOrder {
+				if inMulti() || mode() == player.ModeOrder {
 					return dim()
 				}
 				return on()
-			}, func() string { return mode().Name() }).OnClick(func() { a.say("mode", pl.CycleMode().Name()) })
+			}, func() string {
+				if inMulti() {
+					return "多人一起听由房间队列控制"
+				}
+				return mode().Name()
+			}).Style(style.When(inMulti, style.Opacity(0.32))).OnClick(a.controlCycleMode)
 		})
-		iconButton(iconPrev, size*0.85, color, "上一首").OnClick(pl.Prev)
+		iconButton(iconPrev, size*0.85, color, func() string {
+			if inMulti() {
+				return "多人一起听不支持上一首"
+			}
+			return "上一首"
+		}).Style(style.When(inMulti, style.Opacity(0.32))).OnClick(a.controlPrev)
 		play = playButton(pl.Playing, size*1.25, color).OnClick(pl.TogglePlay)
-		iconButton(iconNext, size*0.85, color, "下一首").OnClick(pl.Next)
+		iconButton(iconNext, size*0.85, color, func() string {
+			if inMulti() && !canNext() {
+				return "仅房主可切歌"
+			}
+			return "下一首"
+		}).Style(style.When(func() bool { return !canNext() }, style.Opacity(0.32))).OnClick(a.controlNext)
 		// As wide as the mode's button, for play to stay in the middle.
 		ui.Show(withMode, func() { ui.Box().Style(style.Width(size*0.62+16), style.Height(1)) })
 	})

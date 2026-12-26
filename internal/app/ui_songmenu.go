@@ -161,7 +161,7 @@ func (a *app) togetherAction(song music.Track) menuAction {
 	act := menuAction{label: "一起听…", icon: iconTogether, do: func() { a.openTogether(&song) }}
 	if t := &a.together; t.in {
 		if t.multi {
-			if shareable(&song) && t.mroom.Permission.AddSong {
+			if shareable(&song) && a.togetherMultiCanAdd() {
 				return menuAction{
 					label: "点歌到一起听",
 					icon:  iconTogether,

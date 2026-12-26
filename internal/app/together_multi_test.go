@@ -17,14 +17,15 @@ import (
 )
 
 type stubMultiAPI struct {
-	mu      sync.Mutex
-	state   music.MultiRoomState
-	beat    music.MultiRoomBeat
-	opRes   music.MultiSongOpResult
-	inv     music.MultiInvitation
-	ops     []music.MultiSongOp
-	left    []string
-	created int
+	mu          sync.Mutex
+	state       music.MultiRoomState
+	beat        music.MultiRoomBeat
+	opRes       music.MultiSongOpResult
+	inv         music.MultiInvitation
+	ops         []music.MultiSongOp
+	left        []string
+	created     int
+	createdNext []string
 }
 
 func (s *stubMultiAPI) Status(context.Context) (music.MultiRoomState, error) {
@@ -32,10 +33,11 @@ func (s *stubMultiAPI) Status(context.Context) (music.MultiRoomState, error) {
 	defer s.mu.Unlock()
 	return s.state, nil
 }
-func (s *stubMultiAPI) Create(context.Context, string, []string, int64, []string) (music.MultiRoomState, error) {
+func (s *stubMultiAPI) Create(_ context.Context, _ string, next []string, _ int64, _ []string) (music.MultiRoomState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.created++
+	s.createdNext = append([]string(nil), next...)
 	return s.state, nil
 }
 func (s *stubMultiAPI) Parse(context.Context, string) (music.MultiInvitation, error) {
@@ -407,5 +409,186 @@ func TestDiscoverDevNetEasePlugin(t *testing.T) {
 	src, err := reg.Of(music.Ref{Source: music.NetEase})
 	if err != nil || src != p {
 		t.Fatalf("registry source = %v (err %v), want dev plugin %v", src, err, p)
+	}
+}
+
+// Creating a multi-person room clears every song from the playback queue
+// except the selected song and sends no leftover queue songs to the server.
+func TestTogetherMultiCreateClearsOtherTracks(t *testing.T) {
+	api := &stubMultiAPI{}
+	a := newTestApp()
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	tr1 := privateSong("1", "一")
+	tr2 := privateSong("2", "二")
+	tr3 := privateSong("3", "三")
+	a.pl.Cue([]music.Track{tr1, tr2, tr3})
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+
+	a.togetherMultiCreate(&tr2, "")
+	q := a.pl.Queue()
+	if len(q) != 1 || q[0].ID != "2" {
+		t.Fatalf("queue after multi create = %+v, want only song 2", q)
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n, next := api.created, api.createdNext
+		api.mu.Unlock()
+		if n > 0 {
+			if len(next) != 0 {
+				t.Fatalf("created nextSongs = %v, want empty", next)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for Create")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// Non-hosts cannot switch, seek, or top songs in a multi-person room, and the
+// UI hides host-only controls; hosts can switch via the room but still cannot seek.
+func TestTogetherMultiHostVsGuestPermissions(t *testing.T) {
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{
+				ID: "mr1", Creator: "1", OnlineCount: 2,
+				Users:      []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "听众"}},
+				Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+			},
+			Playback: &music.MultiRoomPlayback{
+				Play:       &music.MultiRoomSong{Song: "1", BizID: "b1"},
+				Next:       []music.MultiRoomSong{{Song: "2", BizID: "b2"}},
+				PlayedMS:   30000,
+				DurationMS: 180000,
+				Version:    1,
+			},
+		},
+		opRes: music.MultiSongOpResult{OK: true},
+	}
+
+	// Guest (account 2, room creator 1).
+	guest := newTestApp()
+	guest.settings = defaultSettings()
+	guest.profile = &music.Account{ID: "2", Name: "听众"}
+	tr1 := privateSong("1", "一")
+	tr2 := privateSong("2", "二")
+	guest.pl.Cue([]music.Track{tr1, tr2})
+	guest.pl.Hold(30 * time.Second)
+	guest.together.ms = together.NewMulti(api, "2", time.Now)
+	if _, _, _, err := guest.together.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	guest.together.in = true
+	guest.together.multi = true
+	guest.together.mroom = together.MultiRoom{
+		ID: "mr1", Creator: "1", OnlineCount: 2,
+		Members:    []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "听众"}},
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+	}
+	guest.together.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	guest.together.mqueue = []music.MultiRoomSong{{Song: "2", BizID: "b2"}}
+	guest.together.mtracks = map[string]music.Track{"1": tr1, "2": tr2}
+	guest.together.open = true
+
+	if guest.togetherMultiIsHost() || guest.togetherMultiCanSwitch() || guest.togetherMultiCanTop() {
+		t.Fatal("guest should not have host switch/top permissions")
+	}
+	// Seek and Next are blocked for guest.
+	guest.controlSeek(90 * time.Second)
+	guest.seekBy(10 * time.Second)
+	if guest.pl.Position() != 30*time.Second {
+		t.Fatalf("guest seek moved position to %v, want 30s", guest.pl.Position())
+	}
+	guest.controlNext()
+	if guest.pl.Current().ID != "1" {
+		t.Fatalf("guest Next changed track to %s", guest.pl.Current().ID)
+	}
+	api.mu.Lock()
+	if len(api.ops) != 0 {
+		api.mu.Unlock()
+		t.Fatalf("guest Next sent ops: %+v", api.ops)
+	}
+	api.mu.Unlock()
+
+	tt := ui.NewTester(guest.view, 1100, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("切歌"); ok {
+		t.Fatal("guest should not see 切歌 button")
+	}
+	if _, ok := tt.Find("顶歌"); ok {
+		t.Fatal("guest should not see 顶歌 button")
+	}
+	if _, ok := tt.Find("点赞"); !ok {
+		t.Fatal("guest should still see 点赞 button")
+	}
+
+	// Clicking a row in the queue drawer as a guest must not panic or switch tracks.
+	guest.together.open = false
+	guest.more.queue.open = true
+	guest.redraw()
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("清空待播"); ok {
+		t.Fatal("multi room queue should hide 清空待播")
+	}
+	if _, ok := tt.Find("二"); ok {
+		tt.Click("二")
+		tt.Frame()
+	}
+	if guest.pl.Current().ID != "1" {
+		t.Fatalf("clicking queue row as guest switched track to %s", guest.pl.Current().ID)
+	}
+
+	// Host (account 1, room creator 1): cannot seek, but Next sends MultiOpSwitch.
+	host := newTestApp()
+	host.profile = &music.Account{ID: "1", Name: "房主"}
+	host.pl.Cue([]music.Track{tr1, tr2})
+	host.pl.Hold(30 * time.Second)
+	host.together.ms = together.NewMulti(api, "1", time.Now)
+	if _, _, _, err := host.together.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	host.together.in = true
+	host.together.multi = true
+	host.together.mroom = guest.together.mroom
+	host.together.mcur = guest.together.mcur
+	host.together.mqueue = guest.together.mqueue
+	host.together.mtracks = guest.together.mtracks
+
+	if !host.togetherMultiIsHost() || !host.togetherMultiCanSwitch() || !host.togetherMultiCanTop() {
+		t.Fatal("host should have switch and top permissions")
+	}
+	host.controlSeek(90 * time.Second)
+	host.seekBy(10 * time.Second)
+	if host.pl.Position() != 30*time.Second {
+		t.Fatalf("host seek moved position to %v in multi room, want 30s", host.pl.Position())
+	}
+	host.controlNext()
+	deadline := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n := len(api.ops)
+		var op music.MultiSongOp
+		if n > 0 {
+			op = api.ops[0]
+		}
+		api.mu.Unlock()
+		if n > 0 {
+			if op.Type != music.MultiOpSwitch || op.Song != "1" || op.BizID != "b1" {
+				t.Fatalf("host Next op = %+v, want SWITCH song 1 biz b1", op)
+			}
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for host MultiOpSwitch")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

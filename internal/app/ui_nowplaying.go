@@ -1060,7 +1060,7 @@ func (a *app) lyricsPane(v *npView) {
 				pos:   pos,
 				cur:   lyrics.Index,
 				dots:  true,
-				seek:  func(to time.Duration) { a.pl.Seek(to - a.lyricShift(tr.Ref())) },
+				seek:  func(to time.Duration) { a.controlSeek(to - a.lyricShift(tr.Ref())) },
 				style: func(pane ui.Rect) linesStyle {
 					st := a.lyricStyle(pane, v.h(), at.tall)
 					st.quiet = q.on()

@@ -268,10 +268,14 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2)).Children(func() {
 		ui.Text(now(func() string {
 			n := max(t.mroom.OnlineCount, 1)
-			if n <= 1 {
-				return "多人一起听 · 等好友加入"
+			role := "听众"
+			if a.togetherMultiIsHost() {
+				role = "房主"
 			}
-			return fmt.Sprintf("多人一起听 · %d 人在线", n)
+			if n <= 1 {
+				return "多人一起听（" + role + "）· 等好友加入"
+			}
+			return fmt.Sprintf("多人一起听（%s）· %d 人在线", role, n)
 		})).Style(s.FontSize(15), s.FontWeight(700), s.TextAlign(s.Center), s.SingleLine(true))
 		tick := ticking(func() time.Duration { return time.Second }, func() bool { return t.in && t.multi && t.open })
 		ui.Text(now(func() string {
@@ -326,9 +330,9 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 				})
 				by(func() bool { return t.busy != "" }, func(busy bool) {
 					settingAction(ink, pal.accent, "点赞", nil, busy, false).OnClick(a.togetherMultiLikeSong)
-					if t.mroom.Permission.SwitchSong {
+					when(a.togetherMultiCanSwitch, func() {
 						settingAction(ink, pal.accent, "切歌", nil, busy, false).OnClick(a.togetherMultiSwitchSong)
-					}
+					})
 				})
 			})
 		})
@@ -346,10 +350,10 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 				if rem := time.Until(t.mroom.NextAddAt); rem > time.Second {
 					return fmt.Sprintf("%d 秒后可点歌", int(rem.Seconds())+1)
 				}
-				if t.mroom.Permission.AddSong {
+				if a.togetherMultiCanAdd() {
 					return "右键歌曲可点歌"
 				}
-				return ""
+				return "仅房主可切歌"
 			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
 		})
 		ui.For(now(func() []music.MultiRoomSong {
@@ -374,7 +378,7 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 						})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
 					})
 				})
-				when(func() bool { return t.mroom.Permission.TopSong && ms.BizID != "" }, func() {
+				when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
 					by(func() bool { return t.busy != "" }, func(busy bool) {
 						settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
 					})
