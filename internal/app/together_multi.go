@@ -209,118 +209,13 @@ func (a *app) togetherMultiBlockListPlay() bool {
 	return true
 }
 
-// togetherMultiJumpQueue handles picking a queued song in Now Playing's 选歌
-// wall or the mini queue while in a multi-person room.
-func (a *app) togetherMultiJumpQueue(songID string) bool {
+// togetherMultiJumpQueue blocks direct jumps to a queued song in Now Playing's
+// 选歌 wall, the queue pane or the mini queue while in a multi-person room.
+func (a *app) togetherMultiJumpQueue() bool {
 	if !a.inMultiTogether() {
 		return false
 	}
-	if !a.togetherMultiCanSwitch() {
-		a.say("together", "仅房主可切歌")
-		return true
-	}
-	a.togetherMultiPlayQueued(songID)
-	return true
-}
-
-// togetherMultiQueueEntry looks up songID in the room's upcoming queue.
-func (a *app) togetherMultiQueueEntry(songID string) (int, music.MultiRoomSong, bool) {
-	for i, ms := range a.together.mqueue {
-		if ms.Song == songID {
-			return i, ms, true
-		}
-	}
-	return -1, music.MultiRoomSong{}, false
-}
-
-// togetherMultiPlayQueued lets the host switch the room to a queued song by
-// topping it (if needed) and then switching.
-func (a *app) togetherMultiPlayQueued(songID string) bool {
-	_, entry, _ := a.togetherMultiQueueEntry(songID)
-	return a.togetherMultiPlayEntry(entry)
-}
-
-func (a *app) togetherMultiPlayEntry(entry music.MultiRoomSong) bool {
-	t := &a.together
-	if !a.inMultiTogether() || t.ms == nil || t.busy != "" {
-		return false
-	}
-	if !a.togetherMultiCanSwitch() {
-		a.say("together", "仅房主可切歌")
-		return false
-	}
-	idx := slices.IndexFunc(t.mqueue, func(s music.MultiRoomSong) bool {
-		return entry.BizID != "" && s.BizID == entry.BizID && s.Song == entry.Song
-	})
-	if idx < 0 || entry.BizID == "" || t.mcur.Song == "" {
-		a.say("together", "待播歌曲已变化，请稍后再试")
-		return false
-	}
-	if idx == 0 {
-		a.togetherMultiSwitchSong()
-		return true
-	}
-	if !a.togetherMultiCanTop() {
-		a.say("together", "当前房间不允许调整播放顺序")
-		return false
-	}
-	// Promote entry to the top of the room queue, then switch to it.
-	cur := t.mcur
-	t.busy = "op"
-	gen, ms := t.gen, t.ms
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		follow, msg, err := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpTop, Song: entry.Song, BizID: entry.BizID})
-		if err == nil {
-			if f2, m2, err2 := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpSwitch, Song: cur.Song, BizID: cur.BizID}); err2 == nil {
-				if f2 != nil {
-					follow = f2
-				}
-				if m2 != "" {
-					msg = m2
-				}
-			} else {
-				err, msg = err2, m2
-			}
-		}
-		room, hasRoom := ms.Room()
-		a.post(func() {
-			if gen != a.together.gen || !a.together.in || !a.together.multi {
-				return
-			}
-			a.together.busy = ""
-			if hasRoom {
-				a.together.mroom = room
-				a.togetherMultiRememberRoom(room)
-			}
-			if follow != nil {
-				a.togetherMultiFollow(gen, follow, false)
-			}
-			if err != nil {
-				if errors.Is(err, together.ErrEnded) {
-					end := togetherEnd{partner: "多人一起听", left: true, songs: int64(a.together.songs)}
-					a.togetherLeft(end)
-					return
-				}
-				if msg == "" {
-					msg = music.Reason(err)
-				}
-				if msg == "" {
-					msg = "切歌失败，稍后再试"
-				}
-				a.say("together", msg)
-				return
-			}
-			a.roomActivity(time.Now())
-			if msg != "" {
-				a.say("together", msg)
-			} else {
-				a.say("together", "已切歌")
-			}
-		})
-	}()
-	a.redraw()
+	a.say("together", "多人一起听由房间队列顺序播放，可右键顶歌或切下一首")
 	return true
 }
 

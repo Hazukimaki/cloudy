@@ -276,7 +276,7 @@ func (a *app) miniQueuePlay(t miniQueueSong, playing bool) {
 	if playing || t.at < 0 || t.at >= len(queue) || queue[t.at].Key() != t.key {
 		return
 	}
-	if a.togetherMultiJumpQueue(queue[t.at].ID) {
+	if a.togetherMultiJumpQueue() {
 		a.redraw()
 		return
 	}

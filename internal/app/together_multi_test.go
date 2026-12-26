@@ -670,8 +670,7 @@ func TestTogetherMultiHostVsGuestPermissions(t *testing.T) {
 }
 
 // Both host and guest in a multi-person room cannot directly play songs from
-// playlists or replace the queue: clicking a track recommends it to the room,
-// playing a playlist is blocked, and 选歌 only switches for the host.
+// playlists, replace the queue, or click queued songs to jump/auto-top+switch.
 func TestTogetherMultiBlocksDirectPlayAndRecommends(t *testing.T) {
 	for _, isHost := range []bool{true, false} {
 		api := &stubMultiAPI{
@@ -743,44 +742,43 @@ func TestTogetherMultiBlocksDirectPlayAndRecommends(t *testing.T) {
 			}
 		}
 
-		// Clear busy so 选歌 check can run cleanly.
+		// Clear busy so queue/wall jump checks can run cleanly.
 		a.together.busy = ""
-		// 选歌 (wall/mini queue) jump: blocked for guest, switches via room for host.
-		if !a.togetherMultiJumpQueue("2") {
+		// 选歌 wall, wall search, mini queue, queue row and automation play_queue_item
+		// must neither jump locally nor auto-send TOP or SWITCH, even for the host.
+		if !a.togetherMultiJumpQueue() {
 			t.Fatalf("host=%v: togetherMultiJumpQueue returned false", isHost)
 		}
-		if a.pl.Current().ID != "1" {
-			t.Fatalf("host=%v: togetherMultiJumpQueue jumped locally instead of room sync", isHost)
+		a.wallState.find = wallFind{open: true, found: []int{1}, at: 0}
+		a.playWallFound()
+		if a.wallState.find.open {
+			t.Fatalf("host=%v: playWallFound did not close search", isHost)
 		}
-		if !isHost {
-			api.mu.Lock()
-			gotOps := len(api.ops)
-			api.mu.Unlock()
-			if gotOps != 1 {
-				t.Fatalf("guest wall jump sent extra op: %+v", api.ops)
-			}
-		} else {
-			deadline = time.After(3 * time.Second)
-			for {
-				api.mu.Lock()
-				n := len(api.ops)
-				var op music.MultiSongOp
-				if n > 1 {
-					op = api.ops[1]
-				}
-				api.mu.Unlock()
-				if n > 1 {
-					if op.Type != music.MultiOpSwitch || op.Song != "1" {
-						t.Fatalf("host wall jump op = %+v, want SWITCH song 1", op)
-					}
-					break
-				}
-				select {
-				case <-deadline:
-					t.Fatal("host: timed out waiting for SWITCH op")
-				case <-time.After(10 * time.Millisecond):
-				}
-			}
+		a.miniQueuePlay(miniQueueSong{at: 1, key: tr2.Key(), name: tr2.Name}, false)
+		idx := 1
+		if err := a.automationAction(automationRequest{Action: "play_queue_item", Index: &idx}); err == nil {
+			t.Fatalf("host=%v: play_queue_item should be rejected in multi room", isHost)
+		}
+		a.more.queue.open = true
+		tt := ui.NewTester(a.view, 1100, 720)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		if err := tt.Click("二"); err != nil {
+			t.Fatalf("host=%v: click queue row 二: %v", isHost, err)
+		}
+		tt.Frame()
+		if a.pl.Current().ID != "1" {
+			t.Fatalf("host=%v: clicking queued song jumped locally to %s", isHost, a.pl.Current().ID)
+		}
+		if a.together.busy != "" {
+			t.Fatalf("host=%v: clicking queued song started room op (%q)", isHost, a.together.busy)
+		}
+		api.mu.Lock()
+		gotOps := len(api.ops)
+		api.mu.Unlock()
+		if gotOps != 1 {
+			t.Fatalf("host=%v: clicking queued song sent extra ops: %+v", isHost, api.ops)
 		}
 	}
 }

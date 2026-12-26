@@ -60,12 +60,14 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 			}).Style(s.FontSize(12), s.TextColor(look.head), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(now(func() string {
 				if a.inMultiTogether() {
 					switch {
-					case a.togetherMultiIsHost():
-						return "房主可点击切歌，拖动或右键可顶歌，可移除自己点的待播歌曲"
+					case a.togetherMultiCanTop() && a.togetherMultiIsHost():
+						return "右键可顶歌，房主可切下一首，可移除自己点的待播歌曲"
 					case a.togetherMultiCanTop():
-						return "拖动或右键歌曲可顶歌，仅房主可切歌，可移除自己点的待播歌曲"
+						return "右键歌曲可顶歌，仅房主可切下一首，可移除自己点的待播歌曲"
+					case a.togetherMultiIsHost():
+						return "按房间队列顺序播放，房主可切下一首，可移除自己点的待播歌曲"
 					default:
-						return "仅房主可切歌，可移除自己点的待播歌曲"
+						return "按房间队列顺序播放，仅房主可切下一首，可移除自己点的待播歌曲"
 					}
 				}
 				return "拖动歌曲可调整顺序"
@@ -99,6 +101,14 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		})
 	})
 
+	// MyGo installs drag handlers as each row mounts. Rebuild the list on
+	// entering or leaving a server-ordered room, even if the pane stays open.
+	by(a.inMultiTogether, func(multi bool) {
+		a.queueList(look, rowH, coverSize, queue, multi)
+	})
+}
+
+func (a *app) queueList(look queueLook, rowH, coverSize float32, queue func() *queued, multi bool) {
 	// Keyed by the song: removing one shifts the indices of those after it.
 	// Taken out, a song's row leaves where it was as those after it close up
 	// (list_leave.go): the rows of the list are the songs and those.
@@ -108,7 +118,7 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 	}
 	keyAt := func(q *queued, at int) rowKey {
 		key := rowKey{track: q.tracks[at].Key()}
-		if a.inMultiTogether() {
+		if multi {
 			if entry, ok := a.togetherMultiQueueAt(at); ok {
 				key.request = entry.BizID
 				if key.request == "" {
@@ -156,6 +166,7 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		}
 		tr := func() *music.Track {
 			if n := n(); n >= 0 {
+				q := queue()
 				t := q.tracks[q.order[n]]
 				own = &t
 			}
@@ -165,45 +176,26 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		ui.OnCleanup(func() { delete(built, r.key) })
 		// Where the row was, faint, while a copy of it moves with the pointer.
 		held := ui.NewSignal(false)
-		at.Element().OnDragging(func(on bool) {
-			held.Set(on)
-			moving.Set(on)
-		})
+		if !multi {
+			at.Element().OnDragging(func(on bool) {
+				held.Set(on)
+				moving.Set(on)
+			})
+		}
 		a.queuedRow(tr, n, func() bool { return n() == queue().at }, held.Get, moving.Get, look, rowH, coverSize)
 	})
 	// Dragged, the rows move in the play order; the song playing plays on.
-	list.Reorder(func(moved []int, to int) {
-		if a.inMultiTogether() {
-			if !a.togetherMultiCanTop() {
-				a.say("together", "当前房间暂不支持顶歌")
-				return
-			}
-			if len(moved) > 0 {
-				row := moved[0]
-				if row >= 0 && row < len(rows.rows.Peek()) && rows.rows.Peek()[row].gone == 0 {
-					idx := ui.Untrack(func() int { return rows.index(row) })
-					q := queue()
-					if idx >= 0 && idx < len(q.order) {
-						if entry, ok := a.togetherMultiQueueAt(q.order[idx]); ok {
-							if a.togetherMultiTopped(entry) {
-								a.say("together", "这首歌已经顶过啦")
-								return
-							}
-							a.togetherMultiTopSong(entry)
-						}
-					}
+	if !multi {
+		list.Reorder(func(moved []int, to int) {
+			var songs []int
+			for _, row := range moved {
+				if rows.rows.Peek()[row].gone == 0 {
+					songs = append(songs, ui.Untrack(func() int { return rows.index(row) }))
 				}
 			}
-			return
-		}
-		var songs []int
-		for _, row := range moved {
-			if rows.rows.Peek()[row].gone == 0 {
-				songs = append(songs, ui.Untrack(func() int { return rows.index(row) }))
-			}
-		}
-		pl.Reorder(songs, ui.Untrack(func() int { return rows.index(to) }))
-	})
+			a.pl.Reorder(songs, ui.Untrack(func() int { return rows.index(to) }))
+		})
+	}
 	list.Style(s.Grow(1), s.MinHeight(0), s.Padding(8, 0, 40, 0), s.Gap(2)).EstimatedRowHeight(rowH)
 	rows.moving(func(anim ui.Animation) { list.MoveAnimation(anim) })
 	shown := false
@@ -264,17 +256,10 @@ func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, m
 		if ui.Untrack(playing) {
 			return
 		}
-		curTr := tr()
-		if a.inMultiTogether() {
-			if !a.togetherMultiCanSwitch() {
-				a.say("together", "仅房主可切歌")
-				return
-			}
-			if entry, ok := roomEntry(); ok {
-				a.togetherMultiPlayEntry(entry)
-			}
+		if a.togetherMultiJumpQueue() {
 			return
 		}
+		curTr := tr()
 		idx := ui.Untrack(n)
 		order, _ := pl.PlayOrder()
 		if idx < 0 || idx >= len(order) {
