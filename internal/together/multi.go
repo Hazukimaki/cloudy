@@ -69,7 +69,7 @@ type MultiSession struct {
 	version    int64
 	playSong   string
 	playBizID  string
-	nextKey    string
+	next       []music.MultiRoomSong
 	playPos    time.Duration
 	playDur    time.Duration
 	playAt     time.Time
@@ -249,7 +249,7 @@ func (s *MultiSession) Link(ctx context.Context) (string, error) {
 	return s.api.Link(ctx, id, s.me)
 }
 
-// Operate performs a song operation (ADD, TOP, LIKE, SWITCH) in the current room.
+// Operate performs a song operation in the current room.
 // Any updated playback snapshot returned by the server is applied immediately.
 func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*MultiFollow, string, error) {
 	gen := s.genOf()
@@ -472,8 +472,8 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 		pos = dur
 	}
 	songChanged := p.Play.Song != s.playSong || (p.Play.BizID != "" && p.Play.BizID != s.playBizID)
-	nk := multiNextKey(p.Next)
-	listChanged := nk != s.nextKey
+	// The requester and system flag determine who can remove each entry.
+	listChanged := !slices.Equal(p.Next, s.next)
 
 	// Check whether our estimated clock drifted too far from the server's clock.
 	drifted := false
@@ -487,7 +487,9 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 	s.version = max(s.version, p.Version)
 	s.playSong = p.Play.Song
 	s.playBizID = p.Play.BizID
-	s.nextKey = nk
+	if listChanged {
+		s.next = slices.Clone(p.Next)
+	}
 	s.playPos = pos
 	s.playDur = dur
 	s.playAt = now
@@ -525,7 +527,7 @@ func (s *MultiSession) resetLocked() {
 func (s *MultiSession) clearLocked() {
 	s.room = MultiRoom{}
 	s.version = 0
-	s.playSong, s.playBizID, s.nextKey = "", "", ""
+	s.playSong, s.playBizID, s.next = "", "", nil
 	s.playPos, s.playDur, s.playAt = 0, 0, time.Time{}
 	s.nextStatus = time.Time{}
 	s.beatEvery = 0
@@ -557,20 +559,6 @@ func halfRTT(sent, got time.Time) time.Duration {
 		return d / 2
 	}
 	return 0
-}
-
-func multiNextKey(list []music.MultiRoomSong) string {
-	if len(list) == 0 {
-		return ""
-	}
-	out := make([]byte, 0, len(list)*16)
-	for _, s := range list {
-		out = append(out, s.Song...)
-		out = append(out, ':')
-		out = append(out, s.BizID...)
-		out = append(out, ',')
-	}
-	return string(out)
 }
 
 // String shows the multi-person room for logs.

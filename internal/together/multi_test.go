@@ -60,6 +60,26 @@ func (f *fakeMultiAPI) Leave(_ context.Context, room string) error {
 	return nil
 }
 
+// A new ownership or system flag must reach the UI even if neither song nor request ID changed.
+func TestMultiSessionRequestOwnerChanged(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "1", BizID: "now"}
+	entry := music.MultiRoomSong{Song: "2", BizID: "request", RcmdUID: "me"}
+	api := &fakeMultiAPI{state: music.MultiRoomState{
+		Room:     &music.MultiRoom{ID: "room"},
+		Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{entry}},
+	}}
+	s := NewMulti(api, "me", time.Now)
+	if _, _, ok, err := s.Restore(); err != nil || !ok {
+		t.Fatal("restore", err)
+	}
+	entry.System = true
+	api.beat.Playback = &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{entry}}
+	f, err := s.Poll()
+	if err != nil || f == nil || !f.ListChanged || len(f.Next) != 1 || !f.Next[0].System {
+		t.Fatalf("changed request not delivered: %+v, %v", f, err)
+	}
+}
+
 // Creating a multi-person room attaches its playback and tracks queue/song updates on poll.
 func TestMultiSessionCreatePollAndEnd(t *testing.T) {
 	now := time.Unix(1700000000, 0)

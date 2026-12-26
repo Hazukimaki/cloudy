@@ -656,7 +656,8 @@ func (a *app) automationAction(req automationRequest) error {
 			return errors.New("queue index is outside the current queue")
 		}
 		if a.inMultiTogether() {
-			if !a.togetherMultiPlayQueued(a.pl.Queue()[*req.Index].ID) {
+			entry, ok := a.togetherMultiQueueAt(*req.Index)
+			if !ok || !a.togetherMultiPlayEntry(entry) {
 				return errors.New("unsupported: cannot switch to that room queue item")
 			}
 		} else {

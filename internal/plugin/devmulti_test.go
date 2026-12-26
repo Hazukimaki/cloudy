@@ -161,6 +161,75 @@ func TestDevNetEaseMultiOperateAnswered(t *testing.T) {
 	}
 }
 
+// REMOVE requires a request ID and accepts bare success replies, never an explicit rejection.
+func TestDevNetEaseMultiRemove(t *testing.T) {
+	const endpoint = "interfacepc.music.163.com/eapi/listen/together/multi/match/song/operate"
+	answers := netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"ac.dun.163yun.com/v3/b":              `null([200,"x","token"]);`,
+	}
+	answerOffline(t, answers)
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	op := music.MultiSongOp{Type: music.MultiOpRemove, Song: "300", BizID: "99001"}
+	for _, tc := range []struct {
+		data string
+		ok   bool
+	}{
+		{`{"failedCode":0}`, true}, {`{"result":true}`, true},
+		{`{"failedCode":0,"result":false}`, false}, {`{"result":false}`, false}, {`{}`, false},
+	} {
+		answers[endpoint] = `{"code":200,"data":` + tc.data + `}`
+		res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op)
+		if err != nil || res.OK != tc.ok || res.Playback != nil {
+			t.Fatalf("remove %s: %+v, %v", tc.data, res, err)
+		}
+	}
+	for _, invalid := range []string{"", "  "} {
+		op.BizID = invalid
+		if _, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op); !errors.Is(err, music.ErrUnavailable) {
+			t.Fatalf("remove with bizId %q: %v", invalid, err)
+		}
+	}
+}
+
+// Inspect the built plugin's serialized fields just before transport, without a live account.
+func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(devNetEaseDir(t))); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "index.js")
+	js, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Probe a temporary copy only. The normal reply tests use the untouched bundle.
+	const marker = "const text = encodeFields({ ...data2, header, e_r: false }, numericKeys);"
+	if !strings.Contains(string(js), marker) {
+		t.Fatal("update the EAPI serialization probe for this plugin build")
+	}
+	const probe = `
+	if (path.endsWith("/multi/match/song/operate")) {
+	  const op = JSON.parse(text);
+	  return {code:200, data:{result:op.operate === 7 && op.songId === 300 && op.roomId === "room-1" && op.bizId === "99001" && op.checkToken === "token"}};
+	}`
+	if err := os.WriteFile(path, []byte(strings.Replace(string(js), marker, marker+probe, 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLOUDY_DEV_NETEASE_PLUGIN", dir)
+	answerOffline(t, netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"ac.dun.163yun.com/v3/b":              `null([200,"x","token"]);`,
+	})
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", music.MultiSongOp{Type: music.MultiOpRemove, Song: "300", BizID: "99001"})
+	if err != nil || !res.OK {
+		t.Fatalf("wrong removal request: %+v, %v", res, err)
+	}
+}
+
 // A room that is already gone is one the listener has left.
 func TestDevNetEaseMultiLeaveOfEndedRoom(t *testing.T) {
 	answerOffline(t, netAnswers{
