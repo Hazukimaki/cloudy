@@ -341,6 +341,34 @@ func TestSettingsSearch(t *testing.T) {
 	}
 }
 
+// Choosing 无限 for either cache limit saves the unbounded setting through the settings control.
+func TestSettingsChooseUnlimitedCacheLimits(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settingsView.open, a.settingsView.tab = true, settingsStorage
+	a.art.disk = &artDisk{dir: t.TempDir(), limit: 200 << 20, size: 0}
+
+	tt := ui.NewTester(a.view, 1000, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	chooseUnlimited := func(label string) {
+		t.Helper()
+		if err := chooseItem(tt, label, "无限"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	chooseUnlimited("歌曲缓存上限")
+	if a.settings.CacheMB != cacheUnlimited || loadSettingsFrom(a.settings.path).CacheMB != cacheUnlimited {
+		t.Fatal("choosing unlimited did not save the song cache limit")
+	}
+	chooseUnlimited("图片缓存上限")
+	if a.settings.OtherCacheMB != cacheUnlimited || loadSettingsFrom(a.settings.path).OtherCacheMB != cacheUnlimited {
+		t.Fatal("choosing unlimited did not save the image cache limit")
+	}
+}
+
 // The power saver turns the costly effects off and puts them back as they
 // were; turning one on by hand leaves it.
 func TestPowerSaver(t *testing.T) {
