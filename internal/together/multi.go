@@ -249,6 +249,26 @@ func (s *MultiSession) Link(ctx context.Context) (string, error) {
 	return s.api.Link(ctx, id, s.me)
 }
 
+// RedHeart is a best-effort activity, not a playback command. Recheck the
+// entry after any heartbeat or switch ahead of us. Neither a refusal nor a
+// late snapshot should change playback, polling backoff or the personal save.
+func (s *MultiSession) RedHeart(ctx context.Context, stop <-chan struct{}, room, song, biz string) {
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.mu.Lock()
+	current := room != "" && room == s.room.ID && song == s.playSong && biz != "" && biz == s.playBizID
+	s.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-stop:
+		return
+	default:
+	}
+	_, _ = s.api.Operate(ctx, room, music.MultiSongOp{Type: music.MultiOpRedHeart, Song: song, BizID: biz})
+}
+
 // Operate performs a song operation in the current room.
 // Any updated playback snapshot returned by the server is applied immediately.
 func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*MultiFollow, string, error) {

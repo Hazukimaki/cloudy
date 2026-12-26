@@ -423,8 +423,14 @@ mean:
 | | `join` | `room`, `inviter` | `MultiRoomState` |
 | | `invite` | `room`, `users` | `null` |
 | | `heartbeat` | `room` | `MultiRoomBeat` |
-| | `operate` | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REMOVE`) | `MultiSongOpResult` |
+| | `operate` | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REDHEART`, `REMOVE`) | `MultiSongOpResult` |
 | | `leave` | `room` | `null` |
+
+`multiTogether.operate` with `type: "REDHEART"` reports that the listener
+has just saved the song playing in the room to their personal likes. Unlike
+`LIKE` (a room vote), it follows a successful personal save and never changes
+it. Both `song` and the current entry's nonempty `bizId` are required. The
+room publishes the activity; the reply need not include playback.
 
 `multiTogether.operate` with `type: "REMOVE"` withdraws the listener's own
 pending request. Both `song` and the request's nonempty `bizId` are required:

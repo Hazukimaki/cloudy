@@ -167,6 +167,16 @@ func TestDevNetEaseMultiOperateAnswered(t *testing.T) {
 
 // REMOVE requires a request ID and accepts bare success replies, never an explicit rejection.
 func TestDevNetEaseMultiRemove(t *testing.T) {
+	checkMultiAcknowledgement(t, music.MultiOpRemove, true)
+}
+
+// A personal heart needs a zero code even when the server says result:true.
+func TestDevNetEaseMultiRedHeart(t *testing.T) {
+	checkMultiAcknowledgement(t, music.MultiOpRedHeart, false)
+}
+
+func checkMultiAcknowledgement(t *testing.T, kind string, resultAlone bool) {
+	t.Helper()
 	const endpoint = "interfacepc.music.163.com/eapi/listen/together/multi/match/song/operate"
 	answers := netAnswers{
 		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
@@ -175,24 +185,25 @@ func TestDevNetEaseMultiRemove(t *testing.T) {
 	answerOffline(t, answers)
 	p := devNetEase(t)
 	devNetEaseSignIn(t, p)
-	op := music.MultiSongOp{Type: music.MultiOpRemove, Song: "300", BizID: "99001"}
+	op := music.MultiSongOp{Type: kind, Song: "300", BizID: "99001"}
 	for _, tc := range []struct {
 		data string
 		ok   bool
 	}{
-		{`{"failedCode":0}`, true}, {`{"result":true}`, true},
+		{`{"failedCode":0}`, true}, {`{"result":true}`, resultAlone},
+		{`{"failedCode":0,"result":true}`, true}, {`{"failedCode":400}`, false}, {`null`, false},
 		{`{"failedCode":0,"result":false}`, false}, {`{"result":false}`, false}, {`{}`, false},
 	} {
 		answers[endpoint] = `{"code":200,"data":` + tc.data + `}`
 		res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op)
 		if err != nil || res.OK != tc.ok || res.Playback != nil {
-			t.Fatalf("remove %s: %+v, %v", tc.data, res, err)
+			t.Fatalf("%s %s: %+v, %v", kind, tc.data, res, err)
 		}
 	}
 	for _, invalid := range []string{"", "  "} {
 		op.BizID = invalid
 		if _, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op); !errors.Is(err, music.ErrUnavailable) {
-			t.Fatalf("remove with bizId %q: %v", invalid, err)
+			t.Fatalf("%s with bizId %q: %v", kind, invalid, err)
 		}
 	}
 }
@@ -201,9 +212,18 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Decrypt the real EAPI params sent by the untouched built plugin to verify
-// REMOVE wire serialization without depending on bundler internals.
+// A withdrawal names a pending request with operation 7.
 func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
+	checkMultiRequest(t, music.MultiOpRemove, 7)
+}
+
+// A personal save names the current request with operation 5, not a room vote.
+func TestDevNetEaseMultiRedHeartRequest(t *testing.T) {
+	checkMultiRequest(t, music.MultiOpRedHeart, 5)
+}
+
+func checkMultiRequest(t *testing.T, kind string, code int) {
+	t.Helper()
 	const operatePath = "/eapi/listen/together/multi/match/song/operate"
 	var gotPayload string
 	base := netAnswers{
@@ -253,9 +273,9 @@ func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
 	}))
 	p := devNetEase(t)
 	devNetEaseSignIn(t, p)
-	res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", music.MultiSongOp{Type: music.MultiOpRemove, Song: "300", BizID: "99001"})
+	res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", music.MultiSongOp{Type: kind, Song: "300", BizID: "99001"})
 	if err != nil || !res.OK {
-		t.Fatalf("wrong removal result: %+v, %v", res, err)
+		t.Fatalf("wrong %s result: %+v, %v", kind, res, err)
 	}
 	var op struct {
 		Operate    int    `json:"operate"`
@@ -267,8 +287,8 @@ func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
 	if err := json.Unmarshal([]byte(gotPayload), &op); err != nil {
 		t.Fatalf("unmarshal decrypted eapi payload %q: %v", gotPayload, err)
 	}
-	if op.Operate != 7 || op.SongID != 300 || op.RoomID != "room-1" || op.BizID != "99001" || op.CheckToken != "token" {
-		t.Fatalf("decrypted removal request = %+v", op)
+	if op.Operate != code || op.SongID != 300 || op.RoomID != "room-1" || op.BizID != "99001" || op.CheckToken != "token" {
+		t.Fatalf("%s request = %+v", kind, op)
 	}
 }
 

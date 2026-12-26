@@ -526,6 +526,7 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	t := &a.together
 	a.togetherStop()
 	t.in, t.multi, t.mroom, t.fresh, t.mlocalPaused = true, true, room, true, false
+	t.mredHeart = ""
 	t.mcur, t.mqueue = music.MultiRoomSong{}, nil
 	t.musers, t.muserAsked = map[string]music.User{}, map[string]bool{}
 	t.mliked, t.mtopped = map[string]bool{}, map[string]bool{}
@@ -722,6 +723,9 @@ func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
 	}
 	t.fresh = false
 	prevSong := t.mcur.Song
+	if prevSong != f.Play.Song || t.mcur.BizID != f.Play.BizID {
+		t.mredHeart = ""
+	}
 	t.mcur = f.Play
 	t.mqueue = slices.Clone(f.Next)
 	a.togetherMultiRememberSongs(t.mcur, t.mqueue)
@@ -783,6 +787,42 @@ func (a *app) togetherMultiResumeSync() {
 		t.applying = false
 	}
 	a.redraw()
+}
+
+// A personal save can outlive both the request playing and the room itself.
+// Capture the target at the click, before debounce, then compare it at confirmation.
+type roomHeart struct {
+	accountGen, gen int
+	user, room, biz string
+}
+
+func (a *app) currentRoomHeart(id music.Ref) roomHeart {
+	t := &a.together
+	if !t.in || !t.multi || t.ms == nil || t.busy == "leave" || t.mroom.ID == "" ||
+		a.profile == nil || a.profile.ID == "" || id.Source != accountSource() || id.ID == "" ||
+		t.mcur.Song != id.ID || strings.TrimSpace(t.mcur.BizID) == "" {
+		return roomHeart{}
+	}
+	tr := a.pl.Current()
+	if roomSong(tr) != id.ID || tr.Unavailable || tr.HasBadge(music.BadgePreview) {
+		return roomHeart{}
+	}
+	return roomHeart{a.accountGen, t.gen, a.profile.ID, t.mroom.ID, t.mcur.BizID}
+}
+
+func (a *app) reportRoomHeart(id music.Ref, target roomHeart) {
+	t := &a.together
+	if target.biz == "" || t.mredHeart == target.biz || target != a.currentRoomHeart(id) {
+		return
+	}
+	// Even a timeout may have published the activity. Never retry on this entry.
+	t.mredHeart = target.biz
+	ms, stop := t.ms, t.stop
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		ms.RedHeart(ctx, stop, target.room, id.ID, target.biz)
+	}()
 }
 
 // togetherMultiOperate sends a song operation and applies the room's answer.

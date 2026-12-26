@@ -825,11 +825,12 @@ type MultiRoomBeat struct {
 
 // Multi-person room song operation types.
 const (
-	MultiOpAdd    = "ADD"
-	MultiOpTop    = "TOP"
-	MultiOpLike   = "LIKE"
-	MultiOpSwitch = "SWITCH"
-	MultiOpRemove = "REMOVE"
+	MultiOpAdd      = "ADD"
+	MultiOpTop      = "TOP"
+	MultiOpLike     = "LIKE"
+	MultiOpSwitch   = "SWITCH"
+	MultiOpRedHeart = "REDHEART"
+	MultiOpRemove   = "REMOVE"
 )
 
 // MultiSongOp requests one song operation in a multi-person room.

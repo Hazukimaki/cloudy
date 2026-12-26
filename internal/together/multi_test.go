@@ -60,6 +60,30 @@ func (f *fakeMultiAPI) Leave(_ context.Context, room string) error {
 	return nil
 }
 
+// A delayed heart must not follow the same song into a different request or outlive a stopped room.
+func TestMultiSessionRedHeart(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "300", BizID: "new"}
+	api := &fakeMultiAPI{state: music.MultiRoomState{Room: &music.MultiRoom{ID: "r"}, Playback: &music.MultiRoomPlayback{Play: &cur}}}
+	s := NewMulti(api, "me", time.Now)
+	if _, _, ok, err := s.Restore(); !ok || err != nil {
+		t.Fatal("restore", err)
+	}
+	stop := make(chan struct{})
+	s.RedHeart(t.Context(), stop, "r", "300", "old")
+	s.RedHeart(t.Context(), stop, "other", "300", "new")
+	s.RedHeart(t.Context(), stop, "r", "301", "new")
+	close(stop)
+	s.RedHeart(t.Context(), stop, "r", "300", "new")
+	if len(api.ops) != 0 {
+		t.Fatal("stale activities", api.ops)
+	}
+	api.opRes = music.MultiSongOpResult{OK: false, Playback: &music.MultiRoomPlayback{Play: &music.MultiRoomSong{Song: "301", BizID: "other"}}}
+	s.RedHeart(t.Context(), nil, "r", "300", "new")
+	if song, _, _ := s.Position(); song != "300" || len(api.ops) != 1 || api.ops[0].Type != music.MultiOpRedHeart {
+		t.Fatal("activity changed playback or was lost", song, api.ops)
+	}
+}
+
 // A new ownership or system flag must reach the UI even if neither song nor request ID changed.
 func TestMultiSessionRequestOwnerChanged(t *testing.T) {
 	cur := music.MultiRoomSong{Song: "1", BizID: "now"}

@@ -259,6 +259,9 @@ func (a *app) likeAnswered(gen int, id music.Ref, like bool, err error) {
 	}
 	e.busy = false
 	if err == nil {
+		if like && !e.confirmed && e.desired {
+			a.reportRoomHeart(id, e.roomHeart)
+		}
 		e.confirmed = like
 		a.heartMade(id, like, time.Now())
 		a.redCountChanged(id)
