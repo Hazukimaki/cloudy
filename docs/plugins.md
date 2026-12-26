@@ -423,8 +423,13 @@ mean:
 | | `join` | `room`, `inviter` | `MultiRoomState` |
 | | `invite` | `room`, `users` | `null` |
 | | `heartbeat` | `room` | `MultiRoomBeat` |
-| | `operate` | `room`, `op` (`MultiSongOp`) | `MultiSongOpResult` |
+| | `operate` | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REMOVE`) | `MultiSongOpResult` |
 | | `leave` | `room` | `null` |
+
+`multiTogether.operate` with `type: "REMOVE"` withdraws the listener's own
+pending request. Both `song` and the request's nonempty `bizId` are required:
+a song can be requested more than once. If the source acknowledges removal
+without returning playback, Cloudy requests a heartbeat immediately.
 
 Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting

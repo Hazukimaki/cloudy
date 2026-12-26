@@ -399,7 +399,13 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
 		})
 		const rowHeight = 40
-		ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
+		type queueRowKey struct {
+			song, biz, rcmd string
+			system          bool
+		}
+		ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) queueRowKey {
+			return queueRowKey{song: ms.Song, biz: ms.BizID, rcmd: ms.RcmdUID, system: ms.System}
+		}, func(ms music.MultiRoomSong) {
 			ui.Row().Style(s.Height(rowHeight), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Text(now(func() string {
@@ -431,6 +437,10 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 					}, nil, func() bool {
 						return t.busy != "" || a.togetherMultiTopped(ms)
 					}, false).OnClick(func() { a.togetherMultiTopSong(ms) })
+				})
+				when(func() bool { return a.togetherMultiCanRemove(ms) }, func() {
+					settingAction(ink, pal.accent, "删除", nil, func() bool { return t.busy != "" }, true).
+						OnClick(func() { a.togetherMultiRemoveSong(ms) })
 				})
 			})
 		})

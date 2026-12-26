@@ -829,6 +829,7 @@ const (
 	MultiOpTop    = "TOP"
 	MultiOpLike   = "LIKE"
 	MultiOpSwitch = "SWITCH"
+	MultiOpRemove = "REMOVE"
 )
 
 // MultiSongOp requests one song operation in a multi-person room.
