@@ -140,21 +140,24 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 	t.ms = newMultiTogetherSession(prof.ID)
 	gen, s, ms := t.gen, t.s, t.ms
 	go func() {
-		if s != nil {
-			if room, ok, _ := s.Restore(); ok {
-				a.post(func() {
-					if gen == a.together.gen && !a.together.in {
-						a.togetherEnter(room, true)
-					}
-				})
-				return
-			}
-		}
+		// Check multi-person first: NetEase's two-person status endpoint can
+		// also report an active multi-person room, whereas multi status only
+		// matches genuine multi-person rooms.
 		if ms != nil {
 			if mroom, mfollow, ok, _ := ms.Restore(); ok {
 				a.post(func() {
 					if gen == a.together.gen && !a.together.in {
 						a.togetherMultiEnter(mroom, mfollow, true)
+					}
+				})
+				return
+			}
+		}
+		if s != nil {
+			if room, ok, _ := s.Restore(); ok {
+				a.post(func() {
+					if gen == a.together.gen && !a.together.in {
+						a.togetherEnter(room, true)
 					}
 				})
 			}

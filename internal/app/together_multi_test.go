@@ -1263,3 +1263,65 @@ func TestTogetherMultiLikeAndTopOncePerSong(t *testing.T) {
 		t.Fatal("new song instance should re-enable 点赞")
 	}
 }
+
+type stubTwoPersonStatus struct {
+	music.Together
+	calls chan struct{}
+}
+
+func (s *stubTwoPersonStatus) Status(context.Context) (music.RoomState, error) {
+	if s.calls != nil {
+		select {
+		case s.calls <- struct{}{}:
+		default:
+		}
+	}
+	return music.RoomState{
+		Status: "CONNECTED",
+		Room:   &music.Room{ID: "mr-restore"},
+	}, nil
+}
+
+// On startup sign-in, restoring an active multi-person room checks multi status
+// before two-person status so a multi room is never misrestored as two-person.
+func TestTogetherSignedInRestoresMultiBeforeTwoPerson(t *testing.T) {
+	multiAPI := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{
+				ID: "mr-restore", Creator: "1", OnlineCount: 2,
+				Users:      []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "好友"}},
+				Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+			},
+			Playback: &music.MultiRoomPlayback{
+				Play:       &music.MultiRoomSong{Song: "1", BizID: "b1", RcmdUID: "1"},
+				Next:       []music.MultiRoomSong{{Song: "2", BizID: "b2", RcmdUID: "2"}},
+				PlayedMS:   45000,
+				DurationMS: 200000,
+				Version:    3,
+			},
+		},
+	}
+	twoAPI := &stubTwoPersonStatus{calls: make(chan struct{}, 1)}
+	origSources := sources
+	reg := &music.Sources{}
+	reg.Set(&stubMultiOnlySource{ext: music.Ext{Together: twoAPI, MultiTogether: multiAPI}})
+	sources = reg
+	defer func() { sources = origSources }()
+
+	a := newTestApp()
+	a.togetherSignedIn(&music.Account{ID: "1", Name: "房主"})
+
+	// Multi restore should succeed without falling through to two-person Status.
+	time.Sleep(80 * time.Millisecond)
+	select {
+	case <-twoAPI.calls:
+		t.Fatal("togetherSignedIn fell through to two-person Restore despite active multi room")
+	default:
+	}
+	if a.together.ms == nil {
+		t.Fatal("expected multi session to be created")
+	}
+	if room, ok := a.together.ms.Room(); !ok || room.ID != "mr-restore" {
+		t.Fatalf("multi session room = %+v (ok=%v), want mr-restore", room, ok)
+	}
+}

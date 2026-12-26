@@ -250,3 +250,36 @@ func TestDevNetEaseMultiSongRequesterAndSystem(t *testing.T) {
 		t.Fatalf("next[2] = %+v, want empty requester for songRcmdUid=0", n2)
 	}
 }
+
+// NetEase's two-person status endpoint also reports active multi-person and
+// follow-listen rooms; two-person Status must ignore them so startup restore
+// enters multi-person mode instead of misclassifying the room as two-person.
+func TestDevNetEaseTwoPersonStatusIgnoresMultiRoom(t *testing.T) {
+	const endpoint = "interfacepc.music.163.com/eapi/listen/together/status/get"
+	answers := netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":100,"nickname":"Me"}}`,
+	}
+	answerOffline(t, answers)
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+
+	for _, rt := range []string{"MULTI_MATCH_SONG", "MULTI_PEOPLE", "FOLLOW_LISTEN"} {
+		answers[endpoint] = `{"code":200,"data":{"inRoom":true,"status":"CONNECTED","roomInfo":{"roomId":"mr-1","roomType":"` + rt + `","roomUsers":[{"userId":100,"nickname":"Me"}]}}}`
+		st, err := p.Ext().Together.Status(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", rt, err)
+		}
+		if st.Room != nil {
+			t.Fatalf("%s: two-person Status returned room %+v, want nil", rt, st.Room)
+		}
+	}
+
+	answers[endpoint] = `{"code":200,"data":{"inRoom":true,"status":"CONNECTED","roomInfo":{"roomId":"r-friend","roomType":"FRIEND","roomUsers":[{"userId":100,"nickname":"Me"}]}}}`
+	st, err := p.Ext().Together.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Room == nil || st.Room.ID != "r-friend" {
+		t.Fatalf("FRIEND: two-person Status = %+v, want room r-friend", st)
+	}
+}

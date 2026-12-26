@@ -4077,6 +4077,7 @@ async function parseLink(text, call) {
     call.signal.removeEventListener("abort", abort);
   }
 }
+var nonTwoPersonRoomTypes = new Set(["MULTI_MATCH_SONG", "MULTI_PEOPLE", "FOLLOW_LISTEN"]);
 var together = {
   status(args) {
     return withCall(args, async (call) => {
@@ -4084,9 +4085,13 @@ var together = {
         call,
         "status/get"
       );
+      const info = result?.roomInfo;
+      // NetEase's two-person status endpoint also reports active multi-person
+      // and follow-listen rooms; ignore them so they don't hijack two-person restore.
+      const isTwoPerson = result?.inRoom && info?.roomId && !nonTwoPersonRoomTypes.has(info.roomType);
       return {
-        status: result?.status ?? "",
-        ...result?.inRoom && result.roomInfo?.roomId ? { room: toRoom(result.roomInfo) } : {}
+        status: isTwoPerson ? result?.status ?? "" : "",
+        ...isTwoPerson ? { room: toRoom(info) } : {}
       };
     });
   },
