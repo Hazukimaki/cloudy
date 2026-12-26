@@ -427,23 +427,30 @@ mean:
 | | `operate` | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REDHEART`, `REMOVE`) | `MultiSongOpResult` |
 | | `leave` | `room` | `null` |
 
+`multiTogether` playback times (`playedMs`, `durationMs`, `startTime`),
+cooldowns (`nextAddMs`) and heartbeat intervals (`nextMs`) are in
+milliseconds; `onlineSeconds` is in seconds. Each `MultiRoomSong` carries
+`song` and `bizId`, with optional `rcmdUid`/`rcmdName` for a listener's
+request and `system: true` for a system pick; `MultiRoom.requesters` holds
+requesters who are not in `users`. `multiTogether.operate` accepts `ADD`,
+`TOP`, `LIKE`, `SWITCH`, `REDHEART` or `REMOVE`: `REDHEART` reports that the
+listener has just saved the song playing in the room to their personal likes
+(unlike `LIKE`, which is a room vote, it follows a successful personal save
+and never changes it; both `song` and the current entry's nonempty `bizId`
+are required, and the reply need not include playback), while `REMOVE`
+withdraws the listener's own pending request and requires both `song` and a
+nonempty `bizId` (a song can be requested more than once; when the source
+acknowledges removal without returning playback, Cloudy refreshes
+immediately). `together.parse` throws `multiRoom` for a multi-person link;
+`multiTogether.parse` throws `followRoom` (or returns `follow: true`) for a
+follow-listen room.
+
 `multiTogether.msgHistory` returns `{ messages, more, cursor }`. Only return
 records from this room visible to `viewer`. Each message has `uid` (string),
 `time` (Unix milliseconds), `type` (0 text, 1 interaction, 2 recommendation,
-3 notice) and `text` (plain text). Return oldest first, unique by `(uid,time)`.
+3 notice) and `text` (plain text). Return oldest first, unique by `(uid, time)`.
 When `more` is true, `cursor` requests the next older page. This is read-only;
 only the room supplies activity, including hearts.
-
-`multiTogether.operate` with `type: "REDHEART"` reports that the listener
-has just saved the song playing in the room to their personal likes. Unlike
-`LIKE` (a room vote), it follows a successful personal save and never changes
-it. Both `song` and the current entry's nonempty `bizId` are required. The
-room publishes the activity; the reply need not include playback.
-
-`multiTogether.operate` with `type: "REMOVE"` withdraws the listener's own
-pending request. Both `song` and the request's nonempty `bizId` are required:
-a song can be requested more than once. If the source acknowledges removal
-without returning playback, Cloudy requests a heartbeat immediately.
 
 Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting
@@ -514,7 +521,8 @@ with.
   `roomEnded` for a closed room, `roomSignIn` when the room ended because
   the session expired (matches both `music.ErrRoomEnded` and
   `music.ErrSignIn`), `multiRoom` for an invitation to a larger
-  room, and `cloudFull` when storage is full. These codes return fixed host
+  room, `followRoom` for an invitation to a follow-listen room, and
+  `cloudFull` when storage is full. These codes return fixed host
   errors. Other messages should explain the problem to the listener.
 - **Scrobbling** uses paired `start` and `end` calls, including short skips.
 - **Quality IDs** `lossless`, `hires` and `jymaster` denote lossless audio.
