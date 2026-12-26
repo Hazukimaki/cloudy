@@ -336,11 +336,31 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 					})).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 					ui.Text(now(func() string {
 						_, artist := a.togetherMultiTrackName(t.mcur.Song)
-						if artist == "" {
+						src := a.togetherMultiSongSource(t.mcur)
+						switch {
+						case src != "" && artist != "":
+							return src + " · " + artist
+						case src != "":
+							return "当前播放 · " + src
+						case artist != "":
+							return "当前播放 · " + artist
+						default:
 							return "当前播放"
 						}
-						return "当前播放 · " + artist
-					})).Style(s.FontSize(11.5), s.TextColor(ink.muted), s.SingleLine(true))
+					})).Style(s.FontSize(11.5), s.TextColor(ink.muted), s.SingleLine(true)).Tooltip(now(func() string {
+						_, artist := a.togetherMultiTrackName(t.mcur.Song)
+						src := a.togetherMultiSongSource(t.mcur)
+						switch {
+						case src != "" && artist != "":
+							return "当前播放 · " + src + " · " + artist
+						case src != "":
+							return "当前播放 · " + src
+						case artist != "":
+							return "当前播放 · " + artist
+						default:
+							return "当前播放"
+						}
+					}))
 				})
 				by(func() bool { return t.busy != "" }, func(busy bool) {
 					settingAction(ink, pal.accent, "点赞", nil, busy, false).OnClick(a.togetherMultiLikeSong)
@@ -381,14 +401,20 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 						name, _ := a.togetherMultiTrackName(ms.Song)
 						return name
 					})).Style(s.FontSize(12.5), s.SingleLine(true))
-					when(func() bool {
+					sub := now(func() string {
 						_, artist := a.togetherMultiTrackName(ms.Song)
-						return artist != ""
-					}, func() {
-						ui.Text(now(func() string {
-							_, artist := a.togetherMultiTrackName(ms.Song)
+						src := a.togetherMultiSongSource(ms)
+						switch {
+						case src != "" && artist != "":
+							return src + " · " + artist
+						case src != "":
+							return src
+						default:
 							return artist
-						})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
+						}
+					})
+					when(func() bool { return sub() != "" }, func() {
+						ui.Text(sub).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true)).Tooltip(sub)
 					})
 				})
 				when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
@@ -490,7 +516,16 @@ func (a *app) togetherAvatars(size float32, color s.Color, ring s.Color) ui.Elem
 		}
 		return "一起听：等对方加入"
 	})
-	b := ui.ButtonBase().Label(label).Tooltip(label).FocusRing(false).Style(s.Height(size+10), s.PaddingX(5), s.Radius(999), s.Align(s.Center),
+	tip := now(func() string {
+		base := label()
+		if t.multi && t.mcur.Song != "" {
+			if src := a.togetherMultiSongSource(t.mcur); src != "" {
+				return base + " · " + src
+			}
+		}
+		return base
+	})
+	b := ui.ButtonBase().Label(label).Tooltip(tip).FocusRing(false).Style(s.Height(size+10), s.PaddingX(5), s.Radius(999), s.Align(s.Center),
 		s.Background(s.Transparent), s.Hover(s.Background(color.Alpha(0.1))), s.Pressed(s.Scale(0.96)), turnCard)
 	b.Children(func() {
 		a.avatar(a.myImage, size, color.Alpha(0.2))

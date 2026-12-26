@@ -43,6 +43,7 @@ type MultiRoom struct {
 	Type          string
 	OnlineCount   int
 	Members       []music.User
+	Requesters    []music.User
 	StatusText    string
 	Permission    music.MultiRoomPermission
 	OnlineSeconds int64
@@ -90,8 +91,7 @@ func NewMulti(api music.MultiTogether, me string, now func() time.Time) *MultiSe
 func (s *MultiSession) Room() (MultiRoom, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r := s.room
-	r.Members = slices.Clone(r.Members)
+	r := s.cloneRoomLocked()
 	return r, r.ID != ""
 }
 
@@ -440,6 +440,11 @@ func (s *MultiSession) attachLocked(st music.MultiRoomState, now time.Time) {
 	if r.Users != nil {
 		s.room.Members = slices.Clone(r.Users)
 	}
+	if r.Requesters != nil {
+		s.room.Requesters = slices.Clone(r.Requesters)
+	} else {
+		s.room.Requesters = nil
+	}
 	s.room.StatusText = r.StatusText
 	s.room.Permission = r.Permission
 	if st.OnlineSeconds > s.room.OnlineSeconds {
@@ -505,6 +510,7 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 func (s *MultiSession) cloneRoomLocked() MultiRoom {
 	r := s.room
 	r.Members = slices.Clone(r.Members)
+	r.Requesters = slices.Clone(r.Requesters)
 	return r
 }
 

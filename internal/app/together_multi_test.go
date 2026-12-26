@@ -1009,3 +1009,146 @@ func TestTogetherMultiOnlySourceCapabilities(t *testing.T) {
 		}
 	}
 }
+
+type stubSocialAPI struct {
+	music.Social
+	users map[string]music.User
+	asked chan string
+}
+
+func (s *stubSocialAPI) User(_ context.Context, id string) (*music.User, error) {
+	if s.asked != nil {
+		s.asked <- id
+	}
+	u, ok := s.users[id]
+	if !ok {
+		return nil, music.ErrUnavailable
+	}
+	return &u, nil
+}
+
+// Multi-person room panel and queue drawer display who requested each song (me,
+// an online or departed friend, or a lazily resolved user) or "系统推荐".
+func TestTogetherMultiSongRequesterDisplay(t *testing.T) {
+	social := &stubSocialAPI{
+		users: map[string]music.User{"99": {ID: "99", Name: "远方好友"}},
+		asked: make(chan string, 4),
+	}
+	origSources := sources
+	reg := &music.Sources{}
+	reg.Set(&stubMultiOnlySource{ext: music.Ext{Social: social}})
+	sources = reg
+	defer func() { sources = origSources }()
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &music.Account{ID: "1", Name: "房主"}
+	tr1 := privateSong("1", "晴天")
+	tr1.Artists = []music.Artist{{Name: "周杰伦"}}
+	tr2 := privateSong("2", "七里香")
+	tr2.Artists = []music.Artist{{Name: "周杰伦"}}
+	tr3 := privateSong("3", "夜曲")
+	tr3.Artists = []music.Artist{{Name: "周杰伦"}}
+	tr4 := privateSong("4", "稻香")
+	tr4.Artists = []music.Artist{{Name: "周杰伦"}}
+	tr5 := privateSong("5", "花海")
+	tr5.Artists = []music.Artist{{Name: "周杰伦"}}
+
+	s := &a.together
+	s.in, s.multi, s.open = true, true, true
+	s.since = time.Now().Add(-2 * time.Minute)
+	s.mroom = together.MultiRoom{
+		ID: "mr-rcmd", Creator: "1", OnlineCount: 2,
+		Members:    []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "小明"}},
+		Requesters: []music.User{{ID: "3", Name: "小红"}},
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+	}
+	s.invite = &roomInvite{room: "mr-rcmd", user: "1", link: "https://st.music.163.com/listen-together/multishare/?roomId=mr-rcmd", done: true}
+	s.mtracks = map[string]music.Track{"1": tr1, "2": tr2, "3": tr3, "4": tr4, "5": tr5}
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1", RcmdUID: "1"}
+	s.mqueue = []music.MultiRoomSong{
+		{Song: "2", BizID: "b2", RcmdUID: "2"},
+		{Song: "3", BizID: "b3", RcmdUID: "3"},
+		{Song: "4", BizID: "b4", System: true},
+		{Song: "5", BizID: "b5", RcmdUID: "99"},
+	}
+	a.togetherMultiRememberRoom(s.mroom)
+	a.togetherMultiRememberSongs(s.mcur, s.mqueue)
+	a.pl.Cue([]music.Track{tr1, tr2, tr3, tr4, tr5})
+
+	if got := a.togetherMultiSongSource(s.mcur); got != "我点的" {
+		t.Fatalf("current song source = %q, want 我点的", got)
+	}
+	if got := a.togetherMultiSongSource(s.mqueue[0]); got != "小明 点的" {
+		t.Fatalf("online peer source = %q, want 小明 点的", got)
+	}
+	if got := a.togetherMultiSongSource(s.mqueue[1]); got != "小红 点的" {
+		t.Fatalf("departed requester source = %q, want 小红 点的", got)
+	}
+	if got := a.togetherMultiSongSource(s.mqueue[2]); got != "系统推荐" {
+		t.Fatalf("system song source = %q, want 系统推荐", got)
+	}
+	if got := a.togetherMultiSongSource(s.mqueue[3]); got != "好友点的" {
+		t.Fatalf("unresolved requester fallback = %q, want 好友点的", got)
+	}
+
+	// Verify unknown requester 99 triggered a Social.User lookup, stale gen is dropped,
+	// and matching gen updates the displayed name.
+	select {
+	case uid := <-social.asked:
+		if uid != "99" {
+			t.Fatalf("Social.User asked for %q, want 99", uid)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Social.User lookup for unknown requester 99")
+	}
+	a.togetherMultiUserResolved(s.gen-1, music.User{ID: "99", Name: "过期昵称"})
+	if got := a.togetherMultiSongSource(s.mqueue[3]); got != "好友点的" {
+		t.Fatalf("stale gen updated requester: %q", got)
+	}
+	a.togetherMultiUserResolved(s.gen, music.User{ID: "99", Name: "远方好友"})
+	if got := a.togetherMultiSongSource(s.mqueue[3]); got != "远方好友 点的" {
+		t.Fatalf("resolved requester = %q, want 远方好友 点的", got)
+	}
+
+	// Render both the room panel and the queue drawer in light & dark themes.
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if dir := os.Getenv("NM_MULTI_FRAMES"); dir != "" {
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, "rcmd-room-dark-"+map[bool]string{false: "false", true: "true"}[dark]+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.open = false
+		a.more.queue.open = true
+		a.redraw()
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, "rcmd-queue-dark-"+map[bool]string{false: "false", true: "true"}[dark]+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

@@ -247,6 +247,7 @@ func (a *app) togetherMultiPlayQueued(songID string) bool {
 			a.together.busy = ""
 			if hasRoom {
 				a.together.mroom = room
+				a.togetherMultiRememberRoom(room)
 			}
 			if follow != nil {
 				a.togetherMultiFollow(gen, follow, false)
@@ -481,6 +482,8 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	a.togetherStop()
 	t.in, t.multi, t.mroom, t.fresh, t.mlocalPaused = true, true, room, true, false
 	t.mcur, t.mqueue = music.MultiRoomSong{}, nil
+	t.musers, t.muserAsked = map[string]music.User{}, map[string]bool{}
+	a.togetherMultiRememberRoom(room)
 	if t.mtracks == nil {
 		t.mtracks = map[string]music.Track{}
 	}
@@ -541,6 +544,7 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 	if ok {
 		prevCount := t.mroom.OnlineCount
 		t.mroom = room
+		a.togetherMultiRememberRoom(room)
 		if prevCount <= 1 && room.OnlineCount > 1 {
 			a.say("together", fmt.Sprintf("已有 %d 人一起听", room.OnlineCount))
 		}
@@ -566,12 +570,17 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 
 func sameMultiRoom(a, b together.MultiRoom) bool {
 	if a.ID != b.ID || a.Creator != b.Creator || a.OnlineCount != b.OnlineCount || a.StatusText != b.StatusText ||
-		a.Permission != b.Permission || len(a.Members) != len(b.Members) ||
+		a.Permission != b.Permission || len(a.Members) != len(b.Members) || len(a.Requesters) != len(b.Requesters) ||
 		!a.NextAddAt.Equal(b.NextAddAt) {
 		return false
 	}
 	for i := range a.Members {
 		if a.Members[i] != b.Members[i] {
+			return false
+		}
+	}
+	for i := range a.Requesters {
+		if a.Requesters[i] != b.Requesters[i] {
 			return false
 		}
 	}
@@ -669,6 +678,7 @@ func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
 	prevSong := t.mcur.Song
 	t.mcur = f.Play
 	t.mqueue = slices.Clone(f.Next)
+	a.togetherMultiRememberSongs(t.mcur, t.mqueue)
 
 	tracks := []music.Track{current}
 	seen := map[string]bool{current.ID: true}
@@ -748,6 +758,7 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 			a.together.busy = ""
 			if hasRoom {
 				a.together.mroom = room
+				a.togetherMultiRememberRoom(room)
 			}
 			if follow != nil {
 				a.togetherMultiFollow(gen, follow, false)
@@ -825,6 +836,165 @@ func (a *app) togetherMultiTrackName(songID string) (string, string) {
 		return cur.Name, cur.ArtistNames()
 	}
 	return "歌曲 " + songID, ""
+}
+
+// togetherMultiRememberRoom caches member and requester profiles so nicknames
+// stay available even after a member leaves the room.
+func (a *app) togetherMultiRememberRoom(room together.MultiRoom) {
+	t := &a.together
+	if t.musers == nil {
+		t.musers = map[string]music.User{}
+	}
+	for _, list := range [][]music.User{room.Members, room.Requesters} {
+		for _, u := range list {
+			if u.ID == "" || u.Name == "" {
+				continue
+			}
+			if prev, ok := t.musers[u.ID]; ok && u.ImageURL == "" {
+				u.ImageURL = prev.ImageURL
+			}
+			t.musers[u.ID] = u
+		}
+	}
+}
+
+// togetherMultiRememberSongs caches any inline requester names carried by room
+// songs and lazily looks up unknown requester IDs via the account's Social ext.
+func (a *app) togetherMultiRememberSongs(cur music.MultiRoomSong, next []music.MultiRoomSong) {
+	t := &a.together
+	if t.musers == nil {
+		t.musers = map[string]music.User{}
+	}
+	all := make([]music.MultiRoomSong, 0, 1+len(next))
+	if cur.Song != "" {
+		all = append(all, cur)
+	}
+	all = append(all, next...)
+	var unknown []string
+	for _, s := range all {
+		if s.System || s.RcmdUID == "" {
+			continue
+		}
+		if s.RcmdName != "" {
+			u := t.musers[s.RcmdUID]
+			u.ID, u.Name = s.RcmdUID, s.RcmdName
+			t.musers[s.RcmdUID] = u
+			continue
+		}
+		if a.togetherMultiUserName(s.RcmdUID) != "" {
+			continue
+		}
+		if !slices.Contains(unknown, s.RcmdUID) {
+			unknown = append(unknown, s.RcmdUID)
+		}
+	}
+	if len(unknown) == 0 {
+		return
+	}
+	social := accountExtensions().Social
+	if social == nil {
+		return
+	}
+	if t.muserAsked == nil {
+		t.muserAsked = map[string]bool{}
+	}
+	gen := t.gen
+	for _, uid := range unknown {
+		if t.muserAsked[uid] {
+			continue
+		}
+		t.muserAsked[uid] = true
+		uid := uid
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			u, err := social.User(ctx, uid)
+			if err != nil || u == nil || u.Name == "" {
+				return
+			}
+			got := *u
+			if got.ID == "" {
+				got.ID = uid
+			}
+			a.post(func() { a.togetherMultiUserResolved(gen, got) })
+		}()
+	}
+}
+
+func (a *app) togetherMultiUserResolved(gen int, u music.User) {
+	if gen != a.together.gen || !a.inMultiTogether() || u.ID == "" || u.Name == "" {
+		return
+	}
+	if a.together.musers == nil {
+		a.together.musers = map[string]music.User{}
+	}
+	if prev, ok := a.together.musers[u.ID]; ok && u.ImageURL == "" {
+		u.ImageURL = prev.ImageURL
+	}
+	a.together.musers[u.ID] = u
+	a.redraw()
+}
+
+func (a *app) togetherMultiUserName(uid string) string {
+	if uid == "" {
+		return ""
+	}
+	if a.profile != nil && a.profile.ID == uid {
+		return a.profile.Name
+	}
+	t := &a.together
+	if u, ok := t.musers[uid]; ok && u.Name != "" {
+		return u.Name
+	}
+	for _, u := range t.mroom.Members {
+		if u.ID == uid && u.Name != "" {
+			return u.Name
+		}
+	}
+	for _, u := range t.mroom.Requesters {
+		if u.ID == uid && u.Name != "" {
+			return u.Name
+		}
+	}
+	return ""
+}
+
+// togetherMultiSongSource formats who requested ms, or "系统推荐" when the room
+// recommended it automatically.
+func (a *app) togetherMultiSongSource(ms music.MultiRoomSong) string {
+	if ms.Song == "" {
+		return ""
+	}
+	if ms.System || ms.RcmdUID == "" {
+		return "系统推荐"
+	}
+	if a.profile != nil && ms.RcmdUID == a.profile.ID {
+		return "我点的"
+	}
+	if ms.RcmdName != "" {
+		return ms.RcmdName + " 点的"
+	}
+	if name := a.togetherMultiUserName(ms.RcmdUID); name != "" {
+		return name + " 点的"
+	}
+	return "好友点的"
+}
+
+// togetherMultiSongEntry finds the multi-person room entry for songID.
+func (a *app) togetherMultiSongEntry(songID string, playing bool) (music.MultiRoomSong, bool) {
+	t := &a.together
+	if playing && t.mcur.Song == songID {
+		return t.mcur, true
+	}
+	for _, ms := range t.mqueue {
+		if ms.Song == songID {
+			return ms, true
+		}
+	}
+	if t.mcur.Song == songID {
+		return t.mcur, true
+	}
+	return music.MultiRoomSong{}, false
 }
 
 // togetherMultiPeers returns members of the multi-person room other than the listener.

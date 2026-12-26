@@ -764,9 +764,11 @@ type MultiInvitation struct {
 
 // MultiRoomSong identifies a song entry in a multi-person room's queue.
 type MultiRoomSong struct {
-	Song    string `json:"song"`
-	BizID   string `json:"bizId"`
-	RcmdUID string `json:"rcmdUid,omitempty"`
+	Song     string `json:"song"`
+	BizID    string `json:"bizId"`
+	RcmdUID  string `json:"rcmdUid,omitempty"`
+	RcmdName string `json:"rcmdName,omitempty"`
+	System   bool   `json:"system,omitempty"`
 }
 
 // MultiRoomPlayback is the server-driven playback state of a multi-person room.
@@ -798,6 +800,7 @@ type MultiRoom struct {
 	Closed      bool                `json:"closed,omitempty"`
 	OnlineCount int                 `json:"onlineCount"`
 	Users       []User              `json:"users"`
+	Requesters  []User              `json:"requesters,omitempty"`
 	StatusText  string              `json:"statusText,omitempty"`
 	Permission  MultiRoomPermission `json:"permission"`
 }

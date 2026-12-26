@@ -4270,20 +4270,41 @@ function toMultiUser(u) {
     imageUrl: typeof img === "string" ? img.replace(/^http:\/\//, "https://") : ""
   };
 }
-function toMultiSong(s) {
+function toMultiSong(s, knownUsers) {
   if (!s || typeof s !== "object") return void 0;
   const song = optionalID(s.songId);
   if (!song) return void 0;
+  const rcmdType = Number.isSafeInteger(s.rcmdType) ? s.rcmdType : 0;
+  // rcmdType 3 (with an alg recommendation tag) is system-recommended; rcmdType 1/2 are user-added.
+  const system = rcmdType === 3 || typeof s.alg === "string" && s.alg.length > 0 && rcmdType !== 1 && rcmdType !== 2;
+  const rcmdUid = system ? "" : optionalID(s.songRcmdUid);
+  const rcmdName = rcmdUid ? knownUsers?.get(rcmdUid)?.name || "" : "";
   return {
     song,
     bizId: optionalID(s.songBizId ?? s.bizId),
-    rcmdUid: optionalID(s.songRcmdUid)
+    ...rcmdUid ? { rcmdUid } : {},
+    ...rcmdName ? { rcmdName } : {},
+    ...system ? { system: true } : {}
   };
 }
-function toMultiPlayback(p) {
+function fillMultiRcmd(entry, rcmdUser, expectedBizId) {
+  if (!entry || entry.system || !rcmdUser) return;
+  if (expectedBizId && entry.bizId && expectedBizId !== entry.bizId) return;
+  if (!entry.rcmdUid) entry.rcmdUid = rcmdUser.id;
+  if (!entry.rcmdName && entry.rcmdUid === rcmdUser.id && rcmdUser.name) {
+    entry.rcmdName = rcmdUser.name;
+  }
+}
+function toMultiPlayback(p, knownUsers, agg) {
   if (!p || typeof p !== "object") return void 0;
-  const play = toMultiSong(p.playSong);
-  const next = (p.nextSongs ?? []).map(toMultiSong).filter(Boolean);
+  const play = toMultiSong(p.playSong, knownUsers);
+  const next = (p.nextSongs ?? []).map((item) => toMultiSong(item, knownUsers)).filter(Boolean);
+  if (agg && typeof agg === "object") {
+    fillMultiRcmd(play, toMultiUser(agg.playingSongRcmd), optionalID(agg.currentSongBizId));
+    if (next.length > 0) {
+      fillMultiRcmd(next[0], toMultiUser(agg.nextSongRcmd), optionalID(agg.nextSongBizId ?? agg.nextSongBizid));
+    }
+  }
   return {
     ...play ? { play } : {},
     next,
@@ -4305,6 +4326,20 @@ function toMultiState(data) {
   // The members come as a list of the room's own, or as the aggregate's.
   const entries = Array.isArray(agg.onlineUserInfos) ? agg.onlineUserInfos : Array.isArray(snap.roomUserList) ? snap.roomUserList : [];
   const users = entries.map(toMultiUser).filter(Boolean);
+  const knownUsers = new Map();
+  for (const u of users) knownUsers.set(u.id, u);
+  const requesters = [];
+  for (const raw of [agg.playingSongRcmd, agg.nextSongRcmd]) {
+    const u = toMultiUser(raw);
+    if (!u) continue;
+    if (!knownUsers.has(u.id)) {
+      knownUsers.set(u.id, u);
+      requesters.push(u);
+    } else if (!knownUsers.get(u.id).name && u.name) {
+      knownUsers.set(u.id, u);
+      requesters.push(u);
+    }
+  }
   const owner = entries.find((u) => multiAllowed(u?.owner));
   const roomStatus = Number(info.roomStatus ?? 1);
   return {
@@ -4318,6 +4353,7 @@ function toMultiState(data) {
       closed: info.roomClosed === true || roomStatus === 2 || roomStatus === 3,
       onlineCount: Math.max(Number(agg.onlineNums ?? 0), users.length),
       users,
+      ...requesters.length ? { requesters } : {},
       statusText: agg.text ?? "",
       permission: {
         // A permission the server did not give is not one: it has the last word.
@@ -4327,7 +4363,7 @@ function toMultiState(data) {
         specialOperate: multiAllowed(perm.specialOperate)
       }
     },
-    ...snap.roomPlaySongInfo ? { playback: toMultiPlayback(snap.roomPlaySongInfo) } : {}
+    ...snap.roomPlaySongInfo ? { playback: toMultiPlayback(snap.roomPlaySongInfo, knownUsers, agg) } : {}
   };
 }
 async function parseMultiLink(text, call) {

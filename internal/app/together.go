@@ -40,6 +40,8 @@ type togetherState struct {
 	mcur         music.MultiRoomSong
 	mqueue       []music.MultiRoomSong
 	mtracks      map[string]music.Track
+	musers       map[string]music.User // cached room members & song requesters
+	muserAsked   map[string]bool       // requester UIDs already fetched via Social.User
 	mlocalPaused bool
 	mpending     *together.MultiFollow // newest snapshot still missing track details
 	mresolving   bool
@@ -618,7 +620,7 @@ func (a *app) togetherLeft(end togetherEnd) {
 	a.togetherStop()
 	t.in, t.multi, t.room, t.mroom, t.open, t.unstable = false, false, together.Room{}, together.MultiRoom{}, false, false
 	t.busy = ""
-	t.mcur, t.mqueue, t.mtracks, t.mlocalPaused = music.MultiRoomSong{}, nil, nil, false
+	t.mcur, t.mqueue, t.mtracks, t.musers, t.muserAsked, t.mlocalPaused = music.MultiRoomSong{}, nil, nil, nil, nil, false
 	t.told, t.them = togetherTold{}, togetherTold{}
 	t.toldTrack, t.opening, t.localOnly = nil, false, false
 	t.invited = nil

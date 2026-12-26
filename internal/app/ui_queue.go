@@ -278,6 +278,22 @@ func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, m
 		ui.Show(apart, func() {
 			ui.Text("不能共享").Style(s.FontSize(10.5), s.Padding(2, 8), s.Radius(999), s.Background(look.hover), s.TextColor(look.time), s.Shrink(0))
 		})
+		rcmd := now(func() string {
+			if !a.inMultiTogether() || apart() {
+				return ""
+			}
+			if entry, ok := a.togetherMultiSongEntry(tr().ID, playing()); ok {
+				return a.togetherMultiSongSource(entry)
+			}
+			return ""
+		})
+		ui.Show(func() bool { return rcmd() != "" }, func() {
+			ui.Text(rcmd).Style(
+				s.FontSize(10.5), s.Padding(2, 8), s.Radius(999),
+				s.Background(look.hover), s.TextColor(look.artist),
+				s.MaxWidth(96), s.SingleLine(true), s.Shrink(0),
+			).Tooltip(rcmd)
+		})
 		ui.Text(func() string { return clock(tr().Length()) }).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(look.time))
 		// 播放中的歌曲或多人一起听队列不可直接移除，保留操作区让各行时长对齐。
 		reveal(ui.Box().Style(square(26), s.Shrink(0)), func() bool { return hovered.Get() && !moving() && !a.inMultiTogether() }).Children(func() {

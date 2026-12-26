@@ -201,3 +201,52 @@ func TestDevNetEaseMultiRoomWithoutPermissions(t *testing.T) {
 		t.Fatalf("status: got %+v, want no permission", st)
 	}
 }
+
+// Each song in a multi-person room carries either its requester (including one
+// supplied via nextSongRcmd/playingSongRcmd after leaving) or the system-recommendation flag.
+func TestDevNetEaseMultiSongRequesterAndSystem(t *testing.T) {
+	answerOffline(t, netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":100,"nickname":"房主"}}`,
+		"interfacepc.music.163.com/eapi/listen/together/multi/match/status/get": `{"code":200,"data":{"status":"OK",` +
+			`"multiLtRoomSnapshot":{"roomId":"room-rcmd",` +
+			`"multiRoomInfoDTO":{"creatorId":100,"roomStatus":1},` +
+			`"multiLtRoomUserAgg":{"onlineNums":1,"onlineUserInfos":[{"uid":100,"nickname":"房主"}],` +
+			`"currentSongBizId":11,"playingSongRcmd":{"uid":100,"nickname":"房主"},` +
+			`"nextSongBizId":22,"nextSongRcmd":{"uid":200,"nickname":"离开的好友"}},` +
+			`"roomPlaySongInfo":{` +
+			`"playSong":{"songId":1,"songBizId":11,"rcmdType":1,"songRcmdUid":100,"alg":""},` +
+			`"nextSongs":[` +
+			`{"songId":2,"songBizId":22,"rcmdType":2,"songRcmdUid":200,"alg":""},` +
+			`{"songId":3,"songBizId":33,"rcmdType":3,"songRcmdUid":100,"alg":"alg-music-rec-SMU-common_red_sim"},` +
+			`{"songId":4,"songBizId":44,"rcmdType":0,"songRcmdUid":0,"alg":""}` +
+			`],"playedTime":1000,"songDuration":180000,"version":1}}}}`,
+	})
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	st, err := p.Ext().MultiTogether.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Room == nil || st.Playback == nil || st.Playback.Play == nil {
+		t.Fatalf("status missing room or playback: %+v", st)
+	}
+	if len(st.Room.Users) != 1 || len(st.Room.Requesters) != 1 || st.Room.Requesters[0].Name != "离开的好友" {
+		t.Fatalf("users=%+v requesters=%+v, want 1 online user and 1 departed requester", st.Room.Users, st.Room.Requesters)
+	}
+	play := st.Playback.Play
+	if play.System || play.RcmdUID != "100" || play.RcmdName != "房主" {
+		t.Fatalf("play song = %+v, want requester 100/房主", play)
+	}
+	if len(st.Playback.Next) != 3 {
+		t.Fatalf("next len = %d, want 3", len(st.Playback.Next))
+	}
+	if n0 := st.Playback.Next[0]; n0.System || n0.RcmdUID != "200" || n0.RcmdName != "离开的好友" {
+		t.Fatalf("next[0] = %+v, want departed requester 200/离开的好友", n0)
+	}
+	if n1 := st.Playback.Next[1]; !n1.System || n1.RcmdUID != "" || n1.RcmdName != "" {
+		t.Fatalf("next[1] = %+v, want system recommendation (rcmdType=3)", n1)
+	}
+	if n2 := st.Playback.Next[2]; n2.RcmdUID != "" || n2.RcmdName != "" {
+		t.Fatalf("next[2] = %+v, want empty requester for songRcmdUid=0", n2)
+	}
+}
