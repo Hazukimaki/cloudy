@@ -51,7 +51,7 @@ func (a *app) togetherStartView(ink paneInk) {
 			name = tr.Name
 		}
 		sub := "和一位好友同时听，谁都能切歌"
-		if t.createMode == 1 && a.hasMultiTogether() {
+		if a.togetherUseMulti() {
 			sub = "和多位好友一起听，大家轮流点歌"
 		}
 		if name != "" {
@@ -60,7 +60,7 @@ func (a *app) togetherStartView(ink paneInk) {
 		return sub
 	}), func() { t.open = false })
 	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2)).Children(func() {
-		when(a.hasMultiTogether, func() {
+		when(func() bool { return a.hasTwoTogether() && a.hasMultiTogether() }, func() {
 			ui.Row().Style(s.Justify(s.Center), s.Margin(0, 0, 8, 0)).Children(func() {
 				a.segmented(
 					func() int { return t.createMode },
@@ -88,7 +88,7 @@ func (a *app) togetherStartView(ink paneInk) {
 			if t.busy != "" {
 				return
 			}
-			if t.createMode == 1 && a.hasMultiTogether() {
+			if a.togetherUseMulti() {
 				a.togetherMultiCreate(t.song, "")
 			} else {
 				a.togetherCreate(t.song, "")
@@ -140,7 +140,7 @@ func (a *app) togetherFriends(ink paneInk) {
 		ui.Text("邀请好友").Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Padding(6, 10, 4, 10))
 	})
 	ui.For(now(func() []music.User { return t.friends }), func(u music.User) string { return u.ID }, func(u music.User) {
-		ui.Row().Style(s.Height(44), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(14), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Height(44), s.Shrink(0), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(14), s.Align(s.Center)).Children(func() {
 			a.avatar(just(u.ImageURL), 28, ink.hover)
 			ui.Text(u.Name).Style(s.FontSize(13), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			type at struct{ done, busy bool }
@@ -270,8 +270,9 @@ func (a *app) togetherMultiSeats(ink paneInk) {
 // current song controls (switch/like), queued songs (top), invite friends, and leave.
 func (a *app) togetherMultiRoomView(ink paneInk) {
 	t := &a.together
+	tick := ticking(func() time.Duration { return time.Second }, func() bool { return t.in && t.multi && t.open })
 	a.togetherMultiSeats(ink)
-	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2)).Children(func() {
+	ui.Column().Style(s.Padding(0, 14, 0, 14), s.Gap(2), s.Shrink(0)).Children(func() {
 		ui.Text(now(func() string {
 			n := max(t.mroom.OnlineCount, 1)
 			role := "听众"
@@ -283,7 +284,6 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 			}
 			return fmt.Sprintf("多人一起听（%s）· %d 人在线", role, n)
 		})).Style(s.FontSize(15), s.FontWeight(700), s.TextAlign(s.Center), s.SingleLine(true))
-		tick := ticking(func() time.Duration { return time.Second }, func() bool { return t.in && t.multi && t.open })
 		ui.Text(now(func() string {
 			tick()
 			switch {
@@ -295,9 +295,17 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 				return "已同步 · " + togetherSoFar(time.Since(t.since), t.songs)
 			}
 		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.TextAlign(s.Center), s.Margin(0, 0, 10, 0))
+	})
 
+	// Scroll the variable-length room body so small windows always keep the
+	// header and the leave action visible.
+	ui.ScrollView().Style(
+		s.MaxHeight(func() float32 { return min(max(a.winHeight()-250, 140), 380) }),
+		s.Padding(0, 14, 4, 14),
+		s.Gap(2),
+	).Children(func() {
 		// Copyable multi-room invitation link.
-		ui.Row().Style(s.Height(36), s.Padding(0, 4, 0, 14), s.Gap(8), s.Radius(999), s.Align(s.Center), s.Background(ink.hover), s.Margin(0, 0, 8, 0)).Children(func() {
+		ui.Row().Style(s.Height(36), s.Shrink(0), s.Padding(0, 4, 0, 14), s.Gap(8), s.Radius(999), s.Align(s.Center), s.Background(ink.hover), s.Margin(0, 0, 8, 0)).Children(func() {
 			ui.Text(now(func() string {
 				if link := strings.TrimPrefix(a.togetherLink(false), "https://"); link != "" {
 					return link
@@ -310,7 +318,7 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 
 		// Local pause resume banner.
 		when(func() bool { return t.mlocalPaused }, func() {
-			ui.Row().Style(s.Padding(8, 10, 8, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
+			ui.Row().Style(s.Shrink(0), s.Padding(8, 10, 8, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
 				s.Background(pal.accent.Alpha(0.1)), s.Margin(0, 0, 6, 0)).Children(func() {
 				ui.Text("本地已暂停，房间仍在继续").Style(s.FontSize(12), s.Grow(1), s.Shrink(1), s.MinWidth(0))
 				settingAction(ink, pal.accent, "恢复同步", nil, false, false).OnClick(a.togetherMultiResumeSync)
@@ -319,7 +327,7 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 
 		// Current playing song & room controls (like / switch).
 		when(func() bool { return t.mcur.Song != "" }, func() {
-			ui.Row().Style(s.Padding(10, 10, 10, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
+			ui.Row().Style(s.Shrink(0), s.Padding(10, 10, 10, 12), s.Gap(8), s.Radius(14), s.Align(s.Center),
 				s.Background(ink.hover), s.Margin(0, 0, 6, 0)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Text(now(func() string {
@@ -344,7 +352,7 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 		})
 
 		// Upcoming shared queue with 顶歌 (top song).
-		ui.Row().Style(s.Padding(4, 10, 2, 10), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Shrink(0), s.Padding(4, 10, 2, 10), s.Align(s.Center)).Children(func() {
 			ui.Text(now(func() string {
 				if len(t.mqueue) == 0 {
 					return "待播列表"
@@ -359,49 +367,42 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 				if a.togetherMultiCanAdd() {
 					return "右键歌曲可点歌"
 				}
+				if a.togetherMultiCanTop() {
+					return "可顶歌 · 仅房主可切歌"
+				}
 				return "仅房主可切歌"
 			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
 		})
 		const rowHeight = 40
-		ui.ScrollView().Style(s.Height(now(func() float32 {
-			// Reserve room for the invite rows, pause banner and leave action.
-			space := a.winHeight() - 375
-			if n := len(t.friends); n > 0 {
-				space -= float32(30 + n*46)
-			}
-			if t.mlocalPaused {
-				space -= 48
-			}
-			rows := min(5, len(t.mqueue), max(1, int(space/rowHeight)))
-			return float32(rows * rowHeight)
-		})), s.Shrink(0)).Children(func() {
-			ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
-				ui.Row().Style(s.Height(rowHeight), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+		ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
+			ui.Row().Style(s.Height(rowHeight), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Text(now(func() string {
+						name, _ := a.togetherMultiTrackName(ms.Song)
+						return name
+					})).Style(s.FontSize(12.5), s.SingleLine(true))
+					when(func() bool {
+						_, artist := a.togetherMultiTrackName(ms.Song)
+						return artist != ""
+					}, func() {
 						ui.Text(now(func() string {
-							name, _ := a.togetherMultiTrackName(ms.Song)
-							return name
-						})).Style(s.FontSize(12.5), s.SingleLine(true))
-						when(func() bool {
 							_, artist := a.togetherMultiTrackName(ms.Song)
-							return artist != ""
-						}, func() {
-							ui.Text(now(func() string {
-								_, artist := a.togetherMultiTrackName(ms.Song)
-								return artist
-							})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
-						})
+							return artist
+						})).Style(s.FontSize(11), s.TextColor(ink.muted), s.SingleLine(true))
 					})
-					when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
-						by(func() bool { return t.busy != "" }, func(busy bool) {
-							settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
-						})
+				})
+				when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
+					by(func() bool { return t.busy != "" }, func(busy bool) {
+						settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
 					})
 				})
 			})
 		})
 
 		a.togetherFriends(ink)
+	})
+
+	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
 		menuLine(ink)
 		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
 	})

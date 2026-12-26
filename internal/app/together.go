@@ -429,7 +429,7 @@ func (a *app) togetherInvite(user string) {
 		return
 	}
 	if !t.in {
-		if t.createMode == 1 && a.hasMultiTogether() {
+		if a.togetherUseMulti() {
 			a.togetherMultiCreate(t.song, user)
 		} else {
 			a.togetherCreate(t.song, user)
@@ -617,6 +617,7 @@ func (a *app) togetherLeft(end togetherEnd) {
 	t := &a.together
 	a.togetherStop()
 	t.in, t.multi, t.room, t.mroom, t.open, t.unstable = false, false, together.Room{}, together.MultiRoom{}, false, false
+	t.busy = ""
 	t.mcur, t.mqueue, t.mtracks, t.mlocalPaused = music.MultiRoomSong{}, nil, nil, false
 	t.told, t.them = togetherTold{}, togetherTold{}
 	t.toldTrack, t.opening, t.localOnly = nil, false, false

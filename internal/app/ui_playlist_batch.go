@@ -204,6 +204,10 @@ func (a *app) setLikedAll(tracks []music.Track, like bool) {
 // addAllToQueue puts every playable song of tracks at the end of the play
 // queue, skipping the songs already there.
 func (a *app) addAllToQueue(tracks []music.Track) {
+	if a.inMultiTogether() {
+		a.say("together", "多人一起听中不能批量加入队列，请点选单曲推荐到房间")
+		return
+	}
 	var add []music.Track
 	skipped := 0
 	for _, tr := range tracks {
@@ -521,6 +525,18 @@ func (a *app) songsBar(tracks func() []music.Track, liked bool) {
 				b.OnClick(func() { do(b) })
 			})
 		}
+		pillDisabled := func(icon *ui.SVG, label string, bg, fg s.Color, short, off func() bool, do func(b ui.Element)) {
+			ui.DynamicOn(short, func(short bool) {
+				var b ui.Element
+				if short {
+					b = pillIcon(icon, label, bg, fg)
+				} else {
+					b = pillButton(icon, label, bg, fg)
+				}
+				b.Disabled(func() bool { return chosen() == 0 || off() }).Style(s.Disabled(s.Opacity(0.5)))
+				b.OnClick(func() { do(b) })
+			})
+		}
 		pillButton(nil, func() string {
 			if all() {
 				return "取消全选"
@@ -559,7 +575,7 @@ func (a *app) songsBar(tracks func() []music.Track, liked bool) {
 			}
 		})
 		pill(iconNext, "下一首播放", pal.solid, pal.text, compact, func(ui.Element) { a.playNext(take()) })
-		pill(iconQueue, "加入队列", pal.solid, pal.text, compact, func(ui.Element) { a.addAllToQueue(take()) })
+		pillDisabled(iconQueue, "加入队列", pal.solid, pal.text, compact, now(a.inMultiTogether), func(ui.Element) { a.addAllToQueue(take()) })
 		when(func() bool { return ours() && accountCan("addToPlaylist") }, func() {
 			// The choice stays until a playlist is picked: the menu may
 			// be closed without one.

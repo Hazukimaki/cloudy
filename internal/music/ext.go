@@ -18,19 +18,19 @@ import (
 
 // Ext is what a source does of Cloudy's extensions.
 type Ext struct {
-	Membership Membership
-	Discover   Discover
-	Radio      Radio
-	Library    Library
-	Threads    Threads
-	SongInfo   SongInfo
-	Podcasts   Podcasts
-	Social     Social
-	Cloud      Cloud
-	Scrobble   Scrobble
-	Listening  Listening
-	Download   Download
-	Recognize  Recognize
+	Membership    Membership
+	Discover      Discover
+	Radio         Radio
+	Library       Library
+	Threads       Threads
+	SongInfo      SongInfo
+	Podcasts      Podcasts
+	Social        Social
+	Cloud         Cloud
+	Scrobble      Scrobble
+	Listening     Listening
+	Download      Download
+	Recognize     Recognize
 	Messages      Messages
 	Together      Together
 	MultiTogether MultiTogether
@@ -41,18 +41,18 @@ type Ext struct {
 
 // The groups' names, as plugin.json and Info.Extensions have them.
 const (
-	ExtMembership = "membership"
-	ExtDiscover   = "discover"
-	ExtRadio      = "radio"
-	ExtLibrary    = "library"
-	ExtThreads    = "threads"
-	ExtSongInfo   = "songInfo"
-	ExtPodcasts   = "podcasts"
-	ExtSocial     = "social"
-	ExtCloud      = "cloud"
-	ExtScrobble   = "scrobble"
-	ExtListening  = "listening"
-	ExtDownload   = "download"
+	ExtMembership    = "membership"
+	ExtDiscover      = "discover"
+	ExtRadio         = "radio"
+	ExtLibrary       = "library"
+	ExtThreads       = "threads"
+	ExtSongInfo      = "songInfo"
+	ExtPodcasts      = "podcasts"
+	ExtSocial        = "social"
+	ExtCloud         = "cloud"
+	ExtScrobble      = "scrobble"
+	ExtListening     = "listening"
+	ExtDownload      = "download"
 	ExtMessages      = "messages"
 	ExtTogether      = "together"
 	ExtMultiTogether = "multiTogether"

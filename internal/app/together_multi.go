@@ -24,10 +24,29 @@ var newMultiTogetherSession = func(me string) *together.MultiSession {
 	return together.NewMulti(ext, me, time.Now)
 }
 
+// hasTwoTogether reports whether the signed-in account's source supports
+// two-person listening rooms.
+func (a *app) hasTwoTogether() bool {
+	return a.together.s != nil || accountExtensions().Together != nil
+}
+
 // hasMultiTogether reports whether the signed-in account's source supports
 // multi-person listening rooms.
 func (a *app) hasMultiTogether() bool {
 	return a.together.ms != nil || accountExtensions().MultiTogether != nil
+}
+
+// hasAnyTogether reports whether the signed-in account's source supports either
+// two-person or multi-person listening rooms.
+func (a *app) hasAnyTogether() bool {
+	return a.hasTwoTogether() || a.hasMultiTogether()
+}
+
+// togetherUseMulti reports whether starting a new room should open a
+// multi-person room: either the user selected 多人, or the source supports
+// multi-person rooms alone.
+func (a *app) togetherUseMulti() bool {
+	return a.hasMultiTogether() && (a.together.createMode == 1 || !a.hasTwoTogether())
 }
 
 // inMultiTogether reports whether the listener is currently in a multi-person room.
@@ -49,9 +68,11 @@ func (a *app) togetherMultiCanSwitch() bool {
 }
 
 // togetherMultiCanTop reports whether the listener may top/promote queued songs
-// in the active multi-person room.
+// in the active multi-person room. NetEase allows non-hosts to top songs when
+// the server permission grants it.
 func (a *app) togetherMultiCanTop() bool {
-	return a.togetherMultiIsHost() && a.together.mroom.Permission.TopSong
+	t := &a.together
+	return t.in && t.multi && t.mroom.Permission.TopSong
 }
 
 // togetherMultiCanAdd reports whether the listener may request/add songs in the

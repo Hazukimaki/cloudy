@@ -116,7 +116,9 @@ func (s automationSrc) extensions() map[string]int {
 var automationNeeds = func() map[string]func(automationSrc) bool {
 	can := func(what string) func(automationSrc) bool { return func(s automationSrc) bool { return s.can(what) } }
 	recognizes := func(s automationSrc) bool { return recognition.Available && s.account() && s.ext.Recognize != nil }
-	together := func(s automationSrc) bool { return s.account() && s.ext.Together != nil }
+	together := func(s automationSrc) bool {
+		return s.account() && (s.ext.Together != nil || s.ext.MultiTogether != nil)
+	}
 	discovers := func(s automationSrc) bool { return s.account() && s.ext.Discover != nil }
 	return map[string]func(automationSrc) bool{
 		"search":        can("search"),

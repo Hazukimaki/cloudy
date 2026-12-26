@@ -738,7 +738,11 @@ func (a *app) automationTogether(req automationRequest) error {
 		if t.in {
 			return errors.New("stale_target: already in a 一起听 room")
 		}
-		a.togetherCreate(tr, "")
+		if a.togetherUseMulti() {
+			a.togetherMultiCreate(tr, "")
+		} else {
+			a.togetherCreate(tr, "")
+		}
 	case "together_join":
 		link, err := automationStringArg(req.Args, "link")
 		if err != nil {

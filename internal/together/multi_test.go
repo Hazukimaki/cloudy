@@ -155,7 +155,7 @@ func TestMultiSessionOperateImmediateFollow(t *testing.T) {
 		state: music.MultiRoomState{
 			Room: &music.MultiRoom{ID: "mr1", Creator: "1", OnlineCount: 2},
 			Playback: &music.MultiRoomPlayback{
-				Play: &music.MultiRoomSong{Song: "100", BizID: "b100"},
+				Play:    &music.MultiRoomSong{Song: "100", BizID: "b100"},
 				Version: 1,
 			},
 		},

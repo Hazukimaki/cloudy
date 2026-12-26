@@ -512,8 +512,11 @@ func TestTogetherMultiHostVsGuestPermissions(t *testing.T) {
 	guest.together.mtracks = map[string]music.Track{"1": tr1, "2": tr2}
 	guest.together.open = true
 
-	if guest.togetherMultiIsHost() || guest.togetherMultiCanSwitch() || guest.togetherMultiCanTop() {
-		t.Fatal("guest should not have host switch/top permissions")
+	if guest.togetherMultiIsHost() || guest.togetherMultiCanSwitch() {
+		t.Fatal("guest should not have host switch permissions")
+	}
+	if !guest.togetherMultiCanTop() {
+		t.Fatal("guest should be allowed to top songs when server permission grants TopSong")
 	}
 	// Seek and Next are blocked for guest.
 	guest.controlSeek(90 * time.Second)
@@ -539,12 +542,52 @@ func TestTogetherMultiHostVsGuestPermissions(t *testing.T) {
 	if _, ok := tt.Find("切歌"); ok {
 		t.Fatal("guest should not see 切歌 button")
 	}
-	if _, ok := tt.Find("顶歌"); ok {
-		t.Fatal("guest should not see 顶歌 button")
+	if _, ok := tt.Find("顶歌"); !ok {
+		t.Fatal("guest should see 顶歌 button when Permission.TopSong is true")
 	}
 	if _, ok := tt.Find("点赞"); !ok {
 		t.Fatal("guest should still see 点赞 button")
 	}
+	// Non-host clicking 顶歌 sends MultiOpTop when permitted.
+	tt.Click("顶歌")
+	tt.Frame()
+	deadlineTop := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n := len(api.ops)
+		var op music.MultiSongOp
+		if n > 0 {
+			op = api.ops[0]
+		}
+		api.mu.Unlock()
+		if n > 0 {
+			if op.Type != music.MultiOpTop || op.Song != "2" || op.BizID != "b2" {
+				t.Fatalf("guest Top op = %+v, want TOP song 2 biz b2", op)
+			}
+			break
+		}
+		select {
+		case <-deadlineTop:
+			t.Fatal("timed out waiting for guest MultiOpTop")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	api.mu.Lock()
+	api.ops = nil
+	api.mu.Unlock()
+	guest.together.busy = ""
+
+	// Revoking server TopSong permission hides 顶歌 for non-host.
+	guest.together.mroom.Permission.TopSong = false
+	guest.redraw()
+	tt.Frame()
+	if guest.togetherMultiCanTop() {
+		t.Fatal("guest should not have top permission when TopSong is false")
+	}
+	if _, ok := tt.Find("顶歌"); ok {
+		t.Fatal("guest should not see 顶歌 button when TopSong is false")
+	}
+	guest.together.mroom.Permission.TopSong = true
 
 	// Clicking a row in the queue drawer as a guest must not panic or switch tracks.
 	guest.together.open = false
@@ -724,6 +767,245 @@ func TestTogetherMultiBlocksDirectPlayAndRecommends(t *testing.T) {
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
+		}
+	}
+}
+
+// Setting CLOUDY_DEV_NETEASE_PLUGIN must only exempt the explicitly loaded dev
+// plugin directory, never weakening claimsNetEase for installed unsigned plugins.
+func TestDiscoverDevNetEasePluginDoesNotWeakenInstalledGate(t *testing.T) {
+	t.Setenv("CLOUDY_DEV_NETEASE_PLUGIN", filepath.Join(t.TempDir(), "missing-dev-plugin"))
+	var m plugin.Manifest
+	m.Cloudy.Claims = accountSource()
+	if claimsNetEase(music.Info{ID: accountSource(), Official: false}, m) {
+		t.Fatal("claimsNetEase accepted unsigned manifest just because CLOUDY_DEV_NETEASE_PLUGIN was set")
+	}
+	dir := t.TempDir()
+	pluginFolder(t, filepath.Join(dir, accountSource()))
+	v := testPluginSecrets{}
+	h := plugin.Host{Sources: &music.Sources{}, Secrets: pluginSecrets{v}}
+	installed, err := discoverPlugins(dir, t.TempDir(), h)
+	if err != nil {
+		t.Fatalf("discoverPlugins: %v", err)
+	}
+	if p := installed[accountSource()]; p != nil {
+		defer p.Close()
+	}
+	if src, err := h.Sources.Of(accountRef("")); err == nil || len(v) != 0 {
+		t.Fatalf("unsigned installed impostor claimed netease route or secrets: src=%v secrets=%v", src, v)
+	}
+}
+
+// A full multi-person room panel (queued songs, four invite friends, and the
+// local-pause banner) keeps the leave action reachable inside an 880x580 window.
+func TestTogetherMultiSmallWindowLeaveReachable(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &music.Account{ID: "1", Name: "房主"}
+	s := &a.together
+	s.in, s.multi, s.open, s.mlocalPaused = true, true, true, true
+	s.since = time.Now().Add(-3 * time.Minute)
+	s.songs = 2
+	s.mroom = together.MultiRoom{
+		ID: "mr-small", Creator: "1", OnlineCount: 3,
+		Members:    []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "朋友一"}, {ID: "3", Name: "朋友二"}},
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+	}
+	s.invite = &roomInvite{room: "mr-small", user: "1", link: "https://st.music.163.com/listen-together/multishare/?roomId=mr-small", done: true}
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	s.mtracks = map[string]music.Track{"1": privateSong("1", "正在播放的歌曲")}
+	a.pl.Cue([]music.Track{s.mtracks["1"]})
+	for n := 2; n <= 7; n++ {
+		id := string(rune('0' + n))
+		s.mtracks[id] = privateSong(id, "待播歌曲 "+id)
+		s.mqueue = append(s.mqueue, music.MultiRoomSong{Song: id, BizID: "b" + id})
+	}
+	s.friends = []music.User{
+		{ID: "10", Name: "好友一"},
+		{ID: "11", Name: "好友二"},
+		{ID: "12", Name: "好友三"},
+		{ID: "13", Name: "好友四"},
+	}
+
+	const winW, winH = 880, 580
+	tt := ui.NewTester(a.view, winW, winH)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	leave, ok := tt.Find("退出多人一起听")
+	if !ok {
+		t.Fatal("退出多人一起听 button not found")
+	}
+	if leave.Y < 0 || leave.Y+leave.H > winH {
+		t.Fatalf("退出多人一起听 outside 880x580 window: rect=%+v", leave)
+	}
+	if dir := os.Getenv("NM_MULTI_FRAMES"); dir != "" {
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, "small-880x580-dark-"+map[bool]string{false: "false", true: "true"}[dark]+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// When the server ends a room while an operation is in flight, togetherLeft
+// clears busy so future room creation is not permanently blocked.
+func TestTogetherLeftClearsBusyOnServerEnd(t *testing.T) {
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{ID: "mr2", Creator: "1", OnlineCount: 1},
+		},
+	}
+	a := newTestApp()
+	a.profile = &music.Account{ID: "1", Name: "Me"}
+	tr := privateSong("1", "一")
+	a.pl.Cue([]music.Track{tr})
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+	a.together.in = true
+	a.together.multi = true
+	a.together.busy = "op"
+
+	a.togetherLeft(togetherEnd{partner: "多人一起听", left: true})
+	if a.together.busy != "" {
+		t.Fatalf("together.busy = %q after togetherLeft, want empty", a.together.busy)
+	}
+	a.togetherMultiCreate(&tr, "")
+	if a.together.busy != "create" {
+		t.Fatalf("togetherMultiCreate did not start after togetherLeft, busy=%q", a.together.busy)
+	}
+}
+
+type stubPlaylistSource struct {
+	music.Source
+	unblock chan struct{}
+	done    chan struct{}
+	tracks  []music.Track
+}
+
+func (s *stubPlaylistSource) Info() music.Info     { return music.Info{ID: accountSource(), Name: "Stub"} }
+func (s *stubPlaylistSource) Can(what string) bool { return what == "playlist" }
+func (s *stubPlaylistSource) Ext() *music.Ext      { return nil }
+func (s *stubPlaylistSource) Playlist(_ context.Context, _ string) (*music.Playlist, error) {
+	<-s.unblock
+	defer close(s.done)
+	return &music.Playlist{Tracks: s.tracks}, nil
+}
+
+// Batch queue additions and in-flight queuePlaylist loads must not mutate the
+// local queue while the listener is in a multi-person room.
+func TestTogetherMultiBlocksBatchQueueAdd(t *testing.T) {
+	a := newTestApp()
+	tr1 := privateSong("1", "一")
+	tr2 := privateSong("2", "二")
+	tr3 := privateSong("3", "三")
+	a.pl.Cue([]music.Track{tr1})
+
+	// Test an in-flight queuePlaylist started before entering a multi room.
+	unblock := make(chan struct{})
+	done := make(chan struct{})
+	origSources := sources
+	reg := &music.Sources{}
+	reg.Set(&stubPlaylistSource{unblock: unblock, done: done, tracks: []music.Track{tr2, tr3}})
+	sources = reg
+	defer func() { sources = origSources }()
+
+	a.queuePlaylist(accountRef("p1"))
+	a.together.in, a.together.multi = true, true
+	close(unblock)
+	<-done
+	a.addAllToQueue([]music.Track{tr2, tr3})
+	if got := len(a.pl.Queue()); got != 1 {
+		t.Fatalf("multi room queue mutated by batch add: len=%d, want 1", got)
+	}
+}
+
+type stubMultiOnlySource struct {
+	music.Source
+	ext music.Ext
+}
+
+func (s *stubMultiOnlySource) Info() music.Info {
+	return music.Info{ID: accountSource(), Name: "MultiOnly"}
+}
+func (s *stubMultiOnlySource) Can(string) bool { return false }
+func (s *stubMultiOnlySource) Ext() *music.Ext { return &s.ext }
+
+// A source plugin implementing only MultiTogether (without two-person Together)
+// still exposes song menu entry, automation actions, and defaults to multi mode.
+func TestTogetherMultiOnlySourceCapabilities(t *testing.T) {
+	api := &stubMultiAPI{}
+	multiSrc := &stubMultiOnlySource{ext: music.Ext{MultiTogether: api}}
+	origSources := sources
+	reg := &music.Sources{}
+	reg.Set(multiSrc)
+	sources = reg
+	defer func() { sources = origSources }()
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &music.Account{ID: "1", Name: "Me"}
+	tr := privateSong("1", "一")
+	a.pl.Cue([]music.Track{tr})
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+
+	if a.hasTwoTogether() || !a.hasMultiTogether() || !a.hasAnyTogether() || !a.togetherUseMulti() {
+		t.Fatal("multi-only predicates did not match")
+	}
+
+	// Song menu includes 一起听….
+	foundMenu := false
+	for _, group := range a.songActions(&tr, music.Ref{}) {
+		for _, act := range group {
+			if act.label == "一起听…" {
+				foundMenu = true
+			}
+		}
+	}
+	if !foundMenu {
+		t.Fatal("songActions omitted 一起听… for multi-only source")
+	}
+
+	// Automation needs accept multi-only account source for all together actions.
+	src := automationSrc{id: accountSource(), src: multiSrc, ext: multiSrc.ext}
+	for _, cmd := range []string{"together_open", "together_create", "together_join", "together_leave"} {
+		if !automationNeeds[cmd](src) {
+			t.Fatalf("automationNeeds[%q] returned false for multi-only source", cmd)
+		}
+	}
+
+	// Start panel hides the two-person/multi switcher and creates a multi room.
+	a.together.open, a.together.song = true, &tr
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("一起听模式"); ok {
+		t.Fatal("multi-only source should not show 双人/多人 mode switcher")
+	}
+	tt.Click("复制邀请链接")
+	tt.Frame()
+	deadline := time.After(3 * time.Second)
+	for {
+		api.mu.Lock()
+		n := api.created
+		api.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for multi-only create")
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
 }

@@ -214,13 +214,7 @@ func devNetEasePluginDir() string {
 }
 
 func claimsNetEase(info music.Info, m plugin.Manifest) bool {
-	if info.ID != music.NetEase {
-		return false
-	}
-	if devNetEasePluginDir() != "" {
-		return true
-	}
-	return info.Official && m.Cloudy.Claims == music.NetEase
+	return info.ID == music.NetEase && info.Official && m.Cloudy.Claims == music.NetEase
 }
 
 // claimAccount lets p take NetEase's route: only the official plugin may,
@@ -229,6 +223,10 @@ func claimAccount(h plugin.Host, p *plugin.Plugin) error {
 	if !claimsNetEase(p.Info(), p.Manifest()) {
 		return errReservedSource
 	}
+	return claimNetEaseSession(h, p)
+}
+
+func claimNetEaseSession(h plugin.Host, p *plugin.Plugin) error {
 	if !slices.Contains(p.Manifest().Cloudy.Services, "secrets") {
 		return nil
 	}
@@ -353,10 +351,23 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 		return true
 	}
 	if devDir := devNetEasePluginDir(); devDir != "" {
-		if p, err := plugin.Load(devDir, data, h); err == nil {
-			if installed[p.Info().ID] == nil && (h.Register == nil || h.Register(p)) {
-				installed[p.Info().ID] = p
+		// Only this explicit development directory may take the NetEase route
+		// without an official release signature; installed plugins still go
+		// through claimAccount and claimsNetEase unchanged.
+		devHost := h
+		devHost.Register = func(p *plugin.Plugin) bool {
+			info := p.Info()
+			if info.ID != music.NetEase || installed[info.ID] != nil || sourceStateOf(info.ID) != stateOn {
+				return false
 			}
+			if err := claimNetEaseSession(h, p); err != nil {
+				issue = err
+				return false
+			}
+			installed[info.ID] = p
+			return true
+		}
+		if p, err := plugin.Load(devDir, data, devHost); err == nil {
 			if installed[p.Info().ID] != p {
 				p.Close()
 			} else {

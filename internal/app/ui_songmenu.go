@@ -50,7 +50,7 @@ func (a *app) songActionsNext(t *music.Track, pid music.Ref, withNext bool) [][]
 		}
 		return a.withCoverAction(groups, t)
 	}
-	if a.profile != nil && song.Source == accountSource() && accountExtensions().Together != nil {
+	if a.profile != nil && song.Source == accountSource() && a.hasAnyTogether() {
 		next = append([]menuAction{a.togetherAction(*t)}, next...)
 	}
 	copies := []menuAction{

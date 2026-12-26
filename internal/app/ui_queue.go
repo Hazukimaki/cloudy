@@ -47,18 +47,26 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 				q := queue()
 				base := fmt.Sprintf("共 %d 首 · 接下来 %d 首", len(q.order), len(q.order)-max(q.at, 0)-1)
 				if a.inMultiTogether() {
-					if a.togetherMultiIsHost() {
+					switch {
+					case a.togetherMultiIsHost():
 						return base + " · 房主"
+					case a.togetherMultiCanTop():
+						return base + " · 可顶歌"
+					default:
+						return base + " · 仅房主可切歌"
 					}
-					return base + " · 仅房主可操作"
 				}
 				return base
 			}).Style(s.FontSize(12), s.TextColor(look.head), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(now(func() string {
 				if a.inMultiTogether() {
-					if a.togetherMultiIsHost() {
-						return "房主可点击切歌或拖动顶歌"
+					switch {
+					case a.togetherMultiIsHost():
+						return "房主可点击切歌，拖动或右键可顶歌"
+					case a.togetherMultiCanTop():
+						return "拖动或右键歌曲可顶歌，仅房主可切歌"
+					default:
+						return "多人一起听中，仅房主可切歌"
 					}
-					return "多人一起听中，仅房主可管理播放列表"
 				}
 				return "拖动歌曲可调整顺序"
 			}))
@@ -151,7 +159,7 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 	list.Reorder(func(moved []int, to int) {
 		if a.inMultiTogether() {
 			if !a.togetherMultiCanTop() {
-				a.say("together", "仅房主可调整播放顺序")
+				a.say("together", "当前房间暂不支持顶歌")
 				return
 			}
 			if len(moved) > 0 {
@@ -416,6 +424,10 @@ func (a *app) queueAddDrawer(look queueLook) {
 // queuePlaylist puts the playlist id's songs onto the end of the queue,
 // loading the playlist first if it has not been.
 func (a *app) queuePlaylist(ref music.Ref) {
+	if a.inMultiTogether() {
+		a.say("together", "多人一起听中不能批量加入队列，请点选单曲推荐到房间")
+		return
+	}
 	if pl := a.playlists[ref]; pl != nil && len(pl.Tracks) > 0 {
 		a.addAllToQueue(pl.Tracks)
 		return
@@ -425,7 +437,7 @@ func (a *app) queuePlaylist(ref music.Ref) {
 	go func() {
 		pl, err := sourcePlaylist(ref)
 		a.post(func() {
-			if gen != a.accountGen {
+			if gen != a.accountGen || a.inMultiTogether() {
 				return
 			}
 			if err != nil || pl == nil {
