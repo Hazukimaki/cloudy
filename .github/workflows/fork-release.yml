@@ -1,0 +1,204 @@
+# Fork release workflow (independent from upstream release.yml to keep
+# rebasing onto nya-owo/cloudy conflict-free).
+#
+# Pulls the latest signed NetEase plugin release from alkali210/cloudy-netease,
+# patches updates/publicKey/netEaseRepo at build time from MYGO_UPDATER_PRIVATE_KEY,
+# verifies the bundled plugin, and publishes Windows installer + portable ZIP +
+# signed self-update manifests to this fork's GitHub Releases.
+name: Fork Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 1.5.5-multi.1; empty = mygo.json version + -multi.<run>)"
+        required: false
+        default: ""
+      plugin_repo:
+        description: "Signed NetEase plugin repository (owner/repo)"
+        required: false
+        default: "alkali210/cloudy-netease"
+      plugin_tag:
+        description: "Plugin release tag (empty = latest published release)"
+        required: false
+        default: ""
+      platforms:
+        description: "Comma-separated Windows targets"
+        required: false
+        default: "windows/amd64"
+      publish:
+        description: "Publish immediately (false = create draft release)"
+        type: boolean
+        default: false
+  push:
+    tags: ["fork-*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLUGIN_REPO: ${{ inputs.plugin_repo || 'alkali210/cloudy-netease' }}
+      PLUGIN_TAG: ${{ inputs.plugin_tag || '' }}
+      PLATFORMS: ${{ inputs.platforms || 'windows/amd64' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check signing key
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            echo "::error::MYGO_UPDATER_PRIVATE_KEY secret is not configured. Run 'go tool mygo keygen' and set the same secret in both this repo and $PLUGIN_REPO."
+            exit 1
+          fi
+
+      - name: Resolve version and release tag
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+            version="${tag#fork-}"
+            version="${version#v}"
+          else
+            version="${{ inputs.version }}"
+            version="${version#v}"
+            if [ -z "$version" ]; then
+              base="$(jq -r .version mygo.json)"
+              version="${base}-multi.${GITHUB_RUN_NUMBER}"
+            fi
+            tag="fork-${version}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Download signed NetEase plugin from fork plugin repo
+        run: |
+          set -euo pipefail
+          if [ -n "$PLUGIN_TAG" ]; then
+            tag="$PLUGIN_TAG"
+          else
+            tag="$(gh release view --repo "$PLUGIN_REPO" --json tagName -q .tagName)"
+          fi
+          echo "Using $PLUGIN_REPO release $tag"
+          gh release download "$tag" --repo "$PLUGIN_REPO" --clobber -p '*.zip' -O internal/app/bundled/netease.zip
+          gh release download "$tag" --repo "$PLUGIN_REPO" --clobber -p 'cloudy.sig' -O internal/app/bundled/netease.sig
+
+      - name: Prepare fork signing key, plugin repo, and version
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          go run ./scripts/fork-prepare \
+            -repo "$GITHUB_REPOSITORY" \
+            -plugin-repo "$PLUGIN_REPO" \
+            -version "${{ steps.meta.outputs.version }}"
+
+      - name: Ensure changelog entry for update dialog
+        run: |
+          set -euo pipefail
+          version="${{ steps.meta.outputs.version }}"
+          if ! grep -q "^## ${version}$" CHANGELOG.md; then
+            {
+              printf '# 更新日志\n\n## %s\n\n- 自用分支构建（含多人一起听与内置 %s 插件）\n\n' "$version" "$PLUGIN_REPO"
+              tail -n +2 CHANGELOG.md
+            } > CHANGELOG.md.new
+            mv CHANGELOG.md.new CHANGELOG.md
+          fi
+
+      - name: Verify bundled plugin signature and installation
+        run: |
+          go test ./scripts/fork-prepare/...
+          go test ./internal/plugin -run "TestPublicKeyMatchesConfig|TestBundled"
+          go test ./internal/app -run TestBundledNetEase
+
+      - name: Install NSIS and zip
+        run: |
+          sudo apt-get update && sudo apt-get install -y nsis zip && exit 0
+          list=/etc/apt/sources.list.d/fallback-mirror.list
+          for mirror in http://mirrors.edge.kernel.org/ubuntu http://mirror.us.leaseweb.net/ubuntu; do
+            echo "deb $mirror $(lsb_release -cs) main universe" | sudo tee "$list"
+            opts="-o Dir::Etc::sourcelist=$list -o Dir::Etc::sourceparts=-"
+            sudo apt-get update $opts && sudo apt-get install -y $opts nsis zip && exit 0
+          done
+          exit 1
+
+      - name: Build Windows installer, portable archive, and update manifests
+        env:
+          MYGO_INSPECTOR: "1"
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MYGO_UPDATER_DELTA_FEEDS: >-
+            https://github.com/${{ github.repository }}/releases/latest/download/update-{target}.json
+        run: go tool mygo build -platform "$PLATFORMS" -version "${{ steps.meta.outputs.version }}"
+
+      - name: Package portable ZIP and collect release assets
+        run: |
+          set -euo pipefail
+          version="${{ steps.meta.outputs.version }}"
+          tag="${{ steps.meta.outputs.tag }}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
+          mkdir -p release-assets
+
+          IFS=',' read -ra targets <<< "$PLATFORMS"
+          for plat in "${targets[@]}"; do
+            os="${plat%/*}"
+            arch="${plat#*/}"
+            target="${os}-${arch}"
+
+            installer="$(find build -name "cloudy-setup-${version}-${arch}.exe" | head -1)"
+            archive="$(find build -name "cloudy-${version}-${target}.tar.gz" | head -1)"
+            manifest="$(find build -name "update-${target}.json" | head -1)"
+            test -n "$installer" && test -n "$archive" && test -n "$manifest"
+
+            cp "$installer" "release-assets/Cloudy-${version}-${arch}-windows-setup.exe"
+            cp "$archive" "release-assets/"
+            find build -name "cloudy-*-to-${version}-${target}.delta" -exec cp {} release-assets/ \;
+
+            # Rewrite manifest URLs to match the fork-<version> tag (so we don't trigger upstream release.yml on v*).
+            jq --arg url "$base/$(basename "$archive")" --arg base "$base" \
+              '.url = $url | .deltas = [.deltas[]? | .url = $base + "/" + (.url | split("/") | last)]' \
+              "$manifest" > "release-assets/update-${target}.json"
+            jq -e --arg v "$version" '.version == $v and .signature != "" and .size > 0' "release-assets/update-${target}.json"
+
+            # Repack the update tar.gz into a ready-to-run Windows portable ZIP.
+            work="$(mktemp -d)"
+            tar -xzf "$archive" -C "$work"
+            (cd "$work" && zip -qr "$GITHUB_WORKSPACE/release-assets/Cloudy-${version}-${arch}-windows-portable.zip" .)
+            rm -rf "$work"
+          done
+
+          ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        run: |
+          set -euo pipefail
+          tag="${{ steps.meta.outputs.tag }}"
+          version="${{ steps.meta.outputs.version }}"
+          draft_flag="--draft"
+          if [ "${{ inputs.publish }}" = "true" ] || [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            draft_flag=""
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Cloudy ${version}" \
+              --notes "自用构建（内置 ${PLUGIN_REPO} 多人一起听插件，含安装包与便携版 ZIP）。" \
+              $draft_flag
+          fi
+          gh release upload "$tag" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
