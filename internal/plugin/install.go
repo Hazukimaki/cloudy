@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -55,6 +56,9 @@ type Pending struct {
 	// has no Repo.
 	Path     string
 	Manifest Manifest
+	// Replaces lists repositories whose installed copy of the same plugin ID
+	// may be migrated to this release (used by self-signed fork builds).
+	Replaces []string
 	root     string // where it unpacked
 	tmp      string // the folder to remove with it
 }
@@ -496,17 +500,20 @@ func (p *Pending) Check(dir string) error {
 		return err
 	}
 
-	var installed Manifest
-	readJSON(filepath.Join(target, "plugin.json"), &installed)
-	_, oldOK := versionNumbers(installed.Version)
-	_, newOK := versionNumbers(p.Manifest.Version)
-	if oldOK && newOK && IsNewer(installed.Version, p.Manifest.Version) {
-		return fmt.Errorf("cannot downgrade %s from %s to %s", p.Manifest.ID, installed.Version, p.Manifest.Version)
-	}
 	var was Origin
 	readJSON(filepath.Join(target, originFile), &was)
-	if was.Repo != p.Repo {
-		return fmt.Errorf("a plugin called %s is already installed", p.Manifest.ID)
+	migrating := was.Repo != "" && was.Repo != p.Repo && slices.Contains(p.Replaces, was.Repo)
+	if !migrating {
+		var installed Manifest
+		readJSON(filepath.Join(target, "plugin.json"), &installed)
+		_, oldOK := versionNumbers(installed.Version)
+		_, newOK := versionNumbers(p.Manifest.Version)
+		if oldOK && newOK && IsNewer(installed.Version, p.Manifest.Version) {
+			return fmt.Errorf("cannot downgrade %s from %s to %s", p.Manifest.ID, installed.Version, p.Manifest.Version)
+		}
+		if was.Repo != p.Repo {
+			return fmt.Errorf("a plugin called %s is already installed", p.Manifest.ID)
+		}
 	}
 
 	return nil

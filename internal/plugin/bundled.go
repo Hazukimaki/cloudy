@@ -9,13 +9,17 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 )
 
 // Bundled is a release of a plugin that the app carries: its zip and
 // Cloudy's signature on it. It installs without the network, and updates from
-// Repo as one downloaded there does.
+// Repo as one downloaded there does. Replaces names repositories whose earlier
+// install of the same plugin ID this bundled release may migrate from (e.g. a
+// fork migrating an upstream NetEase plugin signed with a different key).
 type Bundled struct {
 	Repo     string
+	Replaces []string
 	Zip, Sig []byte
 }
 
@@ -36,7 +40,7 @@ func (b Bundled) Open(dir string) (*Pending, error) {
 		if err := unzip(archive, unpacked); err != nil {
 			return nil, err
 		}
-		return checked(unpacked, tmp, b.Repo, &Pending{Release: Release{Repo: b.Repo}, Official: true})
+		return checked(unpacked, tmp, b.Repo, &Pending{Release: Release{Repo: b.Repo}, Replaces: slices.Clone(b.Replaces), Official: true})
 	})
 }
 
@@ -52,9 +56,10 @@ func (b Bundled) Settle(dir string, add bool) error {
 	if _, err := os.Stat(target); err == nil {
 		var was Origin
 		readJSON(filepath.Join(target, originFile), &was)
+		migrating := was.Repo != "" && was.Repo != b.Repo && slices.Contains(b.Replaces, was.Repo)
 		// IsNewer takes any version it can't order for an earlier one.
 		_, ordered := versionNumbers(was.Version)
-		if was.Repo != b.Repo || !ordered || !IsNewer(m.Version, was.Version) {
+		if !migrating && (was.Repo != b.Repo || !ordered || !IsNewer(m.Version, was.Version)) {
 			return nil
 		}
 	} else if !os.IsNotExist(err) {

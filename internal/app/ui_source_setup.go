@@ -26,6 +26,11 @@ import (
 // netEaseRepo is where the official NetEase plugin is released.
 const netEaseRepo = "nya-owo/cloudy-netease"
 
+// upstreamNetEaseRepo is upstream's NetEase plugin repo. When a self-signed
+// fork build bundles its own plugin from another repo, Settle migrates an
+// existing upstream install instead of leaving an unverified copy on disk.
+const upstreamNetEaseRepo = "nya-owo/cloudy-netease"
+
 // The release Cloudy carries (RELEASING.md, "The NetEase plugin").
 var (
 	//go:embed bundled/netease.zip
@@ -34,7 +39,13 @@ var (
 	netEaseSig []byte
 )
 
-var bundledNetEase = plugin.Bundled{Repo: netEaseRepo, Zip: netEaseZip, Sig: netEaseSig}
+var bundledNetEase = func() plugin.Bundled {
+	b := plugin.Bundled{Repo: netEaseRepo, Zip: netEaseZip, Sig: netEaseSig}
+	if netEaseRepo != upstreamNetEaseRepo {
+		b.Replaces = []string{upstreamNetEaseRepo}
+	}
+	return b
+}()
 
 // fetchNetEase unpacks the official NetEase plugin into dir, to install.
 var fetchNetEase = func(dir string) (*plugin.Pending, error) { return bundledNetEase.Open(dir) }

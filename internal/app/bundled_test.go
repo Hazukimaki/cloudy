@@ -154,3 +154,57 @@ func installedNetEase(t *testing.T, dir string) string {
 	}
 	return m.Version
 }
+
+// A self-signed fork build whose bundled NetEase plugin comes from a fork repo
+// migrates an existing upstream nya-owo/cloudy-netease install cleanly, while
+// still leaving unrelated third-party repos untouched.
+func TestBundledNetEaseForkMigratesUpstream(t *testing.T) {
+	orig := bundledNetEase
+	bundledNetEase = plugin.Bundled{
+		Repo:     "alkali210/cloudy-netease",
+		Replaces: []string{upstreamNetEaseRepo},
+		Zip:      netEaseZip,
+		Sig:      netEaseSig,
+	}
+	t.Cleanup(func() { bundledNetEase = orig })
+
+	for _, tc := range []struct {
+		name     string
+		wasRepo  string
+		wasVer   string
+		replaced bool
+	}{
+		{"upstream older", upstreamNetEaseRepo, "0.1.3", true},
+		{"upstream newer", upstreamNetEaseRepo, "99.0.0", true},
+		{"third party", "someone/else", "0.0.9", false},
+		{"local drop-in", "", "0.0.9", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, music.NetEase)
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mark := filepath.Join(target, "as it was")
+			for p, v := range map[string]any{
+				filepath.Join(target, ".origin.json"): plugin.Origin{Repo: tc.wasRepo, Version: tc.wasVer, Tag: "v" + tc.wasVer},
+				filepath.Join(target, "plugin.json"):  map[string]string{"id": music.NetEase, "version": tc.wasVer},
+				mark:                                  "",
+			} {
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := settleNetEase(dir, testPluginSecrets{}, true, false); err != nil {
+				t.Fatalf("settleNetEase: %v", err)
+			}
+			if _, err := os.Stat(mark); os.IsNotExist(err) != tc.replaced {
+				t.Fatalf("wasRepo=%q wasVer=%q: replaced=%v, want %v", tc.wasRepo, tc.wasVer, os.IsNotExist(err), tc.replaced)
+			}
+		})
+	}
+}
