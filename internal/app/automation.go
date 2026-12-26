@@ -255,9 +255,9 @@ type automationTogether struct {
 	Multi       bool          `json:"multi,omitempty"`
 	OnlineCount int           `json:"online_count,omitempty"`
 	Connected   bool          `json:"connected"`
-	Partner   string        `json:"partner,omitempty"`
-	Unstable  bool          `json:"unstable,omitempty"`
-	PanelOpen bool          `json:"panel_open,omitempty"`
+	Partner     string        `json:"partner,omitempty"`
+	Unstable    bool          `json:"unstable,omitempty"`
+	PanelOpen   bool          `json:"panel_open,omitempty"`
 	// TheirSong and TheirMS are where the other member was last known
 	// to be.
 	TheirSong *automationRef `json:"their_song,omitempty"`
@@ -460,6 +460,9 @@ func (a *app) automationPlay(req automationRequest, f automationFetched) error {
 			return fmt.Errorf("stale_target: %s changed while %s waited for it", f.target.id, req.Action)
 		}
 	}
+	if a.inMultiTogether() {
+		return errors.New("unsupported: cannot replace a shared room queue")
+	}
 	switch req.Action {
 	case "play_files":
 		a.playList(f.tracks, false)
@@ -609,9 +612,15 @@ func (a *app) automationAction(req automationRequest) error {
 			a.pl.TogglePlay()
 		}
 	case "next":
-		a.pl.Next()
+		if a.inMultiTogether() && (!a.togetherMultiCanSwitch() || a.together.busy != "" || a.together.mcur.Song == "" || a.together.ms == nil) {
+			return errors.New("unsupported: room does not allow switching songs")
+		}
+		a.controlNext()
 	case "previous":
-		a.pl.Prev()
+		if a.inMultiTogether() {
+			return errors.New("unsupported: no previous song in a shared room")
+		}
+		a.controlPrev()
 	case "set_liked":
 		if _, err := automationTarget(req.Source, req.Action); err != nil {
 			return err
@@ -633,6 +642,9 @@ func (a *app) automationAction(req automationRequest) error {
 			a.toggleLike(tr)
 		}
 	case "set_play_mode":
+		if a.inMultiTogether() {
+			return errors.New("unsupported: the room controls play order")
+		}
 		name, _ := req.Args["mode"].(string)
 		mode := slices.Index(automationPlayModes[:], name)
 		if mode < 0 {
@@ -643,16 +655,25 @@ func (a *app) automationAction(req automationRequest) error {
 		if req.Index == nil || *req.Index < 0 || *req.Index >= len(a.pl.Queue()) {
 			return errors.New("queue index is outside the current queue")
 		}
-		a.pl.Jump(*req.Index)
+		if a.inMultiTogether() {
+			if !a.togetherMultiPlayQueued(a.pl.Queue()[*req.Index].ID) {
+				return errors.New("unsupported: cannot switch to that room queue item")
+			}
+		} else {
+			a.pl.Jump(*req.Index)
+		}
 	case "together_open", "together_create", "together_join", "together_leave":
 		if err := a.automationTogether(req); err != nil {
 			return err
 		}
 	case "seek":
+		if a.inMultiTogether() {
+			return errors.New("unsupported: the room controls playback position")
+		}
 		if req.PositionMS == nil || *req.PositionMS < 0 || *req.PositionMS > a.pl.Duration().Milliseconds() || !a.pl.Ready() {
 			return errors.New("seek requires a ready track and a position_ms inside it")
 		}
-		a.pl.Seek(time.Duration(*req.PositionMS) * time.Millisecond)
+		a.controlSeek(time.Duration(*req.PositionMS) * time.Millisecond)
 	case "set_volume":
 		if req.Volume == nil || math.IsNaN(*req.Volume) || *req.Volume < 0 || *req.Volume > 1 {
 			return errors.New("volume must be from 0 through 1")

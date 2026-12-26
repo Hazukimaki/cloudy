@@ -127,9 +127,9 @@ func (a *app) syncThumbs() {
 	a.thumbButtons = true
 	// Elsewhere than on Windows there are none, and the error says so.
 	a.win.SetThumbBar([]mygo.ThumbButton{
-		{Icon: thumbGlyph(glyphPrev, ink), ToolTip: "上一首", Click: act(a.pl.Prev)},
+		{Icon: thumbGlyph(glyphPrev, ink), ToolTip: "上一首", Click: act(a.controlPrev)},
 		{Icon: play, ToolTip: playTip, Click: act(a.pl.TogglePlay)},
-		{Icon: thumbGlyph(glyphNext, ink), ToolTip: "下一首", Click: act(a.pl.Next)},
+		{Icon: thumbGlyph(glyphNext, ink), ToolTip: "下一首", Click: act(a.controlNext)},
 		{Icon: heart, ToolTip: heartTip, Disabled: !st.canLike, Click: act(a.likeCurrent)},
 	})
 }

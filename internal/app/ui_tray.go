@@ -427,7 +427,7 @@ func (a *app) trayNowPlaying(l *live) {
 			icon := func(svg *ui.SVG) func() {
 				return func() { ui.Icon(svg).Style(s.Width(16), s.Height(16)) }
 			}
-			a.trayButton(36, ink, says("上一首"), stay(a.pl.Prev), icon(iconPrev)).Disabled(none)
+			a.trayButton(36, ink, says("上一首"), stay(a.controlPrev), icon(iconPrev)).Disabled(none)
 			playing := from(l, a.pl.Playing)
 			label := func() string {
 				if playing() {
@@ -438,7 +438,7 @@ func (a *app) trayNowPlaying(l *live) {
 			a.nRoundButton(just(float32(40)), ink, label, stay(a.pl.TogglePlay), func() { nPlayPause(playing, just(float32(18))) }).
 				Role(ui.RoleMenuItem).FocusRing(false).Disabled(none).
 				Style(s.Background(p.hover), s.Hover(s.Background(p.press)), s.FocusVisible(s.Background(p.press)))
-			a.trayButton(36, ink, says("下一首"), stay(a.pl.Next), icon(iconNext)).Disabled(none)
+			a.trayButton(36, ink, says("下一首"), stay(a.controlNext), icon(iconNext)).Disabled(none)
 		})
 	})
 }

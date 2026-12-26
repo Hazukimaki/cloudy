@@ -23,6 +23,7 @@ type stubMultiAPI struct {
 	opRes       music.MultiSongOpResult
 	inv         music.MultiInvitation
 	ops         []music.MultiSongOp
+	operated    chan music.MultiSongOp
 	left        []string
 	created     int
 	createdNext []string
@@ -63,6 +64,9 @@ func (s *stubMultiAPI) Operate(_ context.Context, _ string, op music.MultiSongOp
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ops = append(s.ops, op)
+	if s.operated != nil {
+		s.operated <- op
+	}
 	return s.opRes, nil
 }
 func (s *stubMultiAPI) Leave(_ context.Context, room string) error {
@@ -412,8 +416,7 @@ func TestDiscoverDevNetEasePlugin(t *testing.T) {
 	}
 }
 
-// Creating a multi-person room clears every song from the playback queue
-// except the selected song and sends no leftover queue songs to the server.
+// Creating a room used to erase the queue even before the server answered.
 func TestTogetherMultiCreateClearsOtherTracks(t *testing.T) {
 	api := &stubMultiAPI{}
 	a := newTestApp()
@@ -424,11 +427,16 @@ func TestTogetherMultiCreateClearsOtherTracks(t *testing.T) {
 	a.pl.Cue([]music.Track{tr1, tr2, tr3})
 	a.together.ms = together.NewMulti(api, "1", time.Now)
 
+	a.pl.Hold(12 * time.Second)
 	a.togetherMultiCreate(&tr2, "")
-	q := a.pl.Queue()
-	if len(q) != 1 || q[0].ID != "2" {
-		t.Fatalf("queue after multi create = %+v, want only song 2", q)
+	checkOriginal := func() {
+		t.Helper()
+		q := a.pl.Queue()
+		if len(q) != 3 || q[0].ID != "1" || q[1].ID != "2" || q[2].ID != "3" || a.pl.Current().ID != "1" || !a.pl.Playing() || a.pl.Position() != 12*time.Second {
+			t.Fatalf("original playback lost: queue=%v current=%v position=%v", q, a.pl.Current(), a.pl.Position())
+		}
 	}
+	checkOriginal()
 	deadline := time.After(3 * time.Second)
 	for {
 		api.mu.Lock()
@@ -445,6 +453,17 @@ func TestTogetherMultiCreateClearsOtherTracks(t *testing.T) {
 			t.Fatal("timed out waiting for Create")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+	// A windowless app drops posts; deliver the result on this test's main thread.
+	a.togetherMultiCreated(0, tr2, "", together.MultiRoom{}, nil, context.DeadlineExceeded)
+	checkOriginal()
+	if a.together.busy != "" || a.inTogether() {
+		t.Fatal("failed creation left the room active or busy")
+	}
+	a.togetherMultiCreated(0, tr2, "friend", together.MultiRoom{ID: "r"}, &together.MultiFollow{Play: music.MultiRoomSong{Song: "2"}}, nil)
+	defer a.togetherStop()
+	if q := a.pl.Queue(); len(q) != 1 || q[0].ID != "2" || a.pl.Current().ID != "2" {
+		t.Fatalf("confirmed room queue = %v", q)
 	}
 }
 

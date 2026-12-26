@@ -345,7 +345,7 @@ func (a *app) fmSheet(back func() bool) {
 						return "播放"
 					}).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
 				})
-				iconButton(iconNext, 20, white.Alpha(0.85), "下一首").OnClick(a.pl.Next)
+				iconButton(iconNext, 20, white.Alpha(0.85), "下一首").OnClick(a.controlNext)
 				when(func() bool { return a.profile != nil }, func() {
 					iconButton(iconTrash, 19, white.Alpha(0.85), "不喜欢").OnClick(a.trashFM)
 				})

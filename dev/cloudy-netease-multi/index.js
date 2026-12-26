@@ -4065,7 +4065,7 @@ async function parseLink(text, call) {
       if (![301, 302, 303, 307, 308].includes(response.status) || !next) throw invalid();
       url = new URL(next, url);
     }
-    if (/^\/listen-together\/multishare\/?$/.test(url.pathname))
+    if (/^\/listen-together\/multishare(\/index\.html)?\/?$/.test(url.pathname))
       throw fail("multiRoom", "NetEase multiplayer room");
     if (!/^\/listen-together\/share\/?$/.test(url.pathname)) throw invalid();
     return {
@@ -4224,6 +4224,19 @@ var together = {
 
 // src/multi_together.ts
 var multiOps = { ADD: 1, TOP: 2, LIKE: 3, SWITCH: 4 };
+// multiAllowed reads a permission the server sent: what it did not say is not
+// a permission, and neither is a zero or a "false".
+function multiAllowed(value) {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+// An explicit rejection overrides any state bundled with the reply.
+function multiRejected(data) {
+  return Number(data?.failedCode ?? 0) !== 0 ||
+    [data?.result, data?.success].some((flag) => flag != null && !multiAllowed(flag));
+}
+function multiSucceeded(data, evidence) {
+  return !multiRejected(data) && (multiAllowed(data?.result) || multiAllowed(data?.success) || !!evidence);
+}
 async function multiCheckToken(call) {
   return request(
     "https://ac.dun.163yun.com/v3/b?pn=YD00000558929251",
@@ -4289,7 +4302,10 @@ function toMultiState(data) {
   const info = snap.multiRoomInfoDTO ?? snap.roomInfo ?? {};
   const agg = snap.multiLtRoomUserAgg ?? snap.roomUserList ?? {};
   const perm = data?.multiRoomPermission ?? {};
-  const users = (agg.onlineUserInfos ?? []).map(toMultiUser).filter(Boolean);
+  // The members come as a list of the room's own, or as the aggregate's.
+  const entries = Array.isArray(agg.onlineUserInfos) ? agg.onlineUserInfos : Array.isArray(snap.roomUserList) ? snap.roomUserList : [];
+  const users = entries.map(toMultiUser).filter(Boolean);
+  const owner = entries.find((u) => multiAllowed(u?.owner));
   const roomStatus = Number(info.roomStatus ?? 1);
   return {
     status: data?.status ?? "",
@@ -4297,17 +4313,18 @@ function toMultiState(data) {
     onlineSeconds: milliseconds(data?.realOnlineTime),
     room: {
       id: roomID(snap.roomId),
-      creator: optionalID(info.creatorId) || optionalID((agg.onlineUserInfos ?? []).find((u) => u?.owner)?.uid) || optionalID(info.firstUserId),
+      creator: optionalID(info.creatorId) || optionalID(owner?.uid ?? owner?.userId) || optionalID(info.firstUserId),
       type: info.roomType ?? "",
       closed: info.roomClosed === true || roomStatus === 2 || roomStatus === 3,
       onlineCount: Math.max(Number(agg.onlineNums ?? 0), users.length),
       users,
       statusText: agg.text ?? "",
       permission: {
-        addSong: perm.addSong !== false,
-        switchSong: perm.switchSong !== false,
-        topSong: perm.topSong !== false,
-        specialOperate: perm.specialOperate === true
+        // A permission the server did not give is not one: it has the last word.
+        addSong: multiAllowed(perm.addSong),
+        switchSong: multiAllowed(perm.switchSong),
+        topSong: multiAllowed(perm.topSong),
+        specialOperate: multiAllowed(perm.specialOperate)
       }
     },
     ...snap.roomPlaySongInfo ? { playback: toMultiPlayback(snap.roomPlaySongInfo) } : {}
@@ -4422,7 +4439,7 @@ var multiTogether = {
         throw fail("refused", data.failedMessage || data.message || "加入多人房间失败");
       const st = toMultiState(data);
       if (!st.room?.id) throw fail("unavailable", "Invalid NetEase multi room");
-      if (!st.room.creator && inviter) st.room.creator = inviter;
+      // A link may be forwarded by a listener who is not the room's creator.
       return st;
     });
   },
@@ -4435,8 +4452,9 @@ var multiTogether = {
         groupIds: "[]",
         inviteUids: "[" + users.join(",") + "]"
       });
-      if (data?.result === false)
-        throw fail("sendRejected", data.failedMessage || "邀请没发出去");
+      const invited = data?.invitedUserIds ?? data?.inviteUids;
+      if (!multiSucceeded(data, Array.isArray(invited) && users.every((uid) => invited.map(String).includes(uid))))
+        throw fail("sendRejected", data?.failedMessage || data?.message || "邀请没发出去");
       return null;
     });
   },
@@ -4445,10 +4463,10 @@ var multiTogether = {
       const data = await multiCall(call, "multi/match/heartbeat", {
         roomId: roomID(args.room)
       });
-      const info = data?.roomInfoDTO ?? {};
+      const info = data?.roomInfoDTO ?? data?.roomInfo ?? {};
       const roomStatus = Number(info.roomStatus ?? 1);
       return {
-        nextMs: milliseconds(Math.trunc((data?.heartBeatDuration ?? 30) * 1e3)),
+        nextMs: milliseconds(Math.trunc((data?.heartBeatDuration ?? 0) * 1e3)),
         onlineSeconds: milliseconds(data?.realOnlineTime),
         nextAddMs: milliseconds(data?.nextAddSongDuration),
         closed: info.roomClosed === true || roomStatus === 2 || roomStatus === 3,
@@ -4476,21 +4494,31 @@ var multiTogether = {
         },
         ["songId", "bizId"]
       );
+      const playback = toMultiPlayback(data?.roomSongInfo ?? data?.roomPlaySongInfo);
       return {
-        ok: data?.result !== false && Number(data?.failedCode ?? 0) === 0,
-        message: data?.failedMsg ?? "",
+        ok: multiSucceeded(data, playback?.play),
+        message: data?.failedMsg ?? data?.failedMessage ?? "",
         bizId: optionalID(data?.operateSongBizId),
         nextAddMs: milliseconds(data?.nextAddSongDuration),
-        ...data?.roomSongInfo ? { playback: toMultiPlayback(data.roomSongInfo) } : {}
+        ...playback ? { playback } : {}
       };
     });
   },
   leave(args) {
     return withCall(args, async (call) => {
-      await multiCall(call, "multi/match/exit", {
-        roomId: roomID(args.room),
-        exitType: "NORMAL_END"
-      });
+      let data;
+      try {
+        data = await multiCall(call, "multi/match/exit", {
+          roomId: roomID(args.room),
+          exitType: "NORMAL_END"
+        });
+      } catch (error) {
+        // A room that is already gone is one the listener has left.
+        if (error?.code === "roomEnded") return null;
+        throw error;
+      }
+      if (multiRejected(data))
+        throw fail("refused", data.failedMessage || data.message || "没能退出房间");
       return null;
     });
   }

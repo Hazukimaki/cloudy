@@ -461,9 +461,9 @@ func (v *miniView) controls(scale func() float32, extras func() bool) {
 	by := func(k float32) func() float32 { return func() float32 { return k * scale() } }
 	size := s.Of(s.Width(by(30)), s.Height(by(28)))
 	ink := just(white)
-	a.nIconButton(just(iconPrev), by(14), ink, says("上一首"), a.did(a.pl.Prev)).Style(size)
+	a.nIconButton(just(iconPrev), by(14), ink, says("上一首"), a.did(a.controlPrev)).Style(size)
 	a.nPlayButton(v.l, by(18), ink).Style(size)
-	a.nIconButton(just(iconNext), by(14), ink, says("下一首"), a.did(a.pl.Next)).Style(size)
+	a.nIconButton(just(iconNext), by(14), ink, says("下一首"), a.did(a.controlNext)).Style(size)
 	ui.Show(from(v.l, func() bool { tr := a.pl.Current(); return extras() && tr != nil && tr.LocalPath == "" }), func() {
 		a.nLikeButton(v.l, a.pl.Current, by(14), ink, just(s.Hex("#ff3b43"))).Style(size)
 	})

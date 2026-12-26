@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/player"
 	"github.com/nya-owo/cloudy/internal/together"
@@ -58,6 +59,24 @@ func (a *app) togetherMultiCanTop() bool {
 func (a *app) togetherMultiCanAdd() bool {
 	t := &a.together
 	return t.in && t.multi && (a.togetherMultiIsHost() || t.mroom.Permission.AddSong)
+}
+
+// togetherMultiMedia keeps system controls on the same path as the player bar.
+func (a *app) togetherMultiMedia(cmd mygo.MediaCommand, pos time.Duration) bool {
+	if !a.inMultiTogether() {
+		return false
+	}
+	switch cmd {
+	case mygo.MediaNext:
+		a.controlNext()
+	case mygo.MediaPrevious:
+		a.controlPrev()
+	case mygo.MediaSeek:
+		a.controlSeek(pos)
+	default:
+		return false // Play and pause still act locally.
+	}
+	return true
 }
 
 // controlNext advances to the next track, routing through the multi-person room
@@ -157,28 +176,29 @@ func (a *app) togetherMultiQueueEntry(songID string) (int, music.MultiRoomSong, 
 
 // togetherMultiPlayQueued lets the host switch the room to a queued song by
 // topping it (if needed) and then switching.
-func (a *app) togetherMultiPlayQueued(songID string) {
-	if !a.inMultiTogether() {
-		return
+func (a *app) togetherMultiPlayQueued(songID string) bool {
+	t := &a.together
+	if !a.inMultiTogether() || t.ms == nil || t.busy != "" {
+		return false
 	}
 	if !a.togetherMultiCanSwitch() {
 		a.say("together", "仅房主可切歌")
-		return
+		return false
 	}
 	idx, entry, ok := a.togetherMultiQueueEntry(songID)
-	if !ok {
-		a.togetherMultiSwitchSong()
-		return
+	if !ok || entry.BizID == "" || t.mcur.Song == "" {
+		a.say("together", "待播歌曲已变化，请稍后再试")
+		return false
 	}
-	if idx == 0 || entry.BizID == "" {
+	if idx == 0 {
 		a.togetherMultiSwitchSong()
-		return
+		return true
+	}
+	if !a.togetherMultiCanTop() {
+		a.say("together", "当前房间不允许调整播放顺序")
+		return false
 	}
 	// Promote entry to the top of the room queue, then switch to it.
-	t := &a.together
-	if t.ms == nil || t.busy != "" {
-		return
-	}
 	cur := t.mcur
 	t.busy = "op"
 	gen, ms := t.gen, t.ms
@@ -186,7 +206,7 @@ func (a *app) togetherMultiPlayQueued(songID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		follow, msg, err := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpTop, Song: entry.Song, BizID: entry.BizID})
-		if err == nil && cur.Song != "" {
+		if err == nil {
 			if f2, m2, err2 := ms.Operate(ctx, music.MultiSongOp{Type: music.MultiOpSwitch, Song: cur.Song, BizID: cur.BizID}); err2 == nil {
 				if f2 != nil {
 					follow = f2
@@ -233,6 +253,7 @@ func (a *app) togetherMultiPlayQueued(songID string) {
 		})
 	}()
 	a.redraw()
+	return true
 }
 
 // isMultiTogetherLink reports whether link is an explicit multi-person share URL.
@@ -267,14 +288,11 @@ func (a *app) togetherMultiCreate(tr *music.Track, invite string) {
 		a.say("together", "这首歌不能一起听，换一首"+accountSourceName()+"上的歌试试")
 		return
 	}
-	// Clear every song in the playback queue except the selected song.
+	// Only a confirmed room snapshot may replace the listener's queue.
 	pos := time.Duration(0)
 	if cur := a.pl.Current(); cur != nil && cur.Ref() == chosen.Ref() {
 		pos = a.pl.Position()
 	}
-	t.applying = true
-	a.pl.Share([]music.Track{*chosen}, nil, player.ModeLoop, 0, pos, true)
-	t.applying = false
 	var invites []string
 	if invite != "" {
 		invites = []string{invite}
@@ -285,31 +303,37 @@ func (a *app) togetherMultiCreate(tr *music.Track, invite string) {
 	go func() {
 		room, follow, err := ms.Create(songID, nil, pos, invites)
 		a.post(func() {
-			if gen != a.together.gen {
-				return
-			}
-			a.together.busy = ""
-			if err != nil || room.ID == "" {
-				var msg string
-				if errors.Is(err, music.ErrRefused) {
-					msg = music.Reason(err)
-				}
-				if msg == "" {
-					msg = "没能建好多人房间，稍后再试"
-				}
-				a.say("together", msg)
-				return
-			}
-			a.togetherMultiEnter(room, follow, false)
-			if invite != "" {
-				a.together.invited[invite] = true
-				a.say("together", "已创建多人一起听并发出邀请")
-				return
-			}
-			a.togetherCopyLink()
+			a.togetherMultiCreated(gen, *chosen, invite, room, follow, err)
 		})
 	}()
 	a.redraw()
+}
+
+func (a *app) togetherMultiCreated(gen int, chosen music.Track, invite string, room together.MultiRoom, follow *together.MultiFollow, err error) {
+	t := &a.together
+	if gen != t.gen {
+		return
+	}
+	t.busy = ""
+	if t.in {
+		return
+	}
+	if err != nil || room.ID == "" {
+		msg := "没能建好多人房间，稍后再试"
+		if errors.Is(err, music.ErrRefused) && music.Reason(err) != "" {
+			msg = music.Reason(err)
+		}
+		a.say("together", msg)
+		return
+	}
+	t.mtracks = map[string]music.Track{chosen.ID: chosen}
+	a.togetherMultiEnter(room, follow, false)
+	if invite != "" {
+		t.invited[invite] = true
+		a.say("together", "已创建多人一起听并发出邀请")
+		return
+	}
+	a.togetherCopyLink()
 }
 
 // togetherMultiJoin joins the multi-person room named by link.
@@ -396,15 +420,20 @@ func (a *app) togetherMultiLeave() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		done := make(chan time.Duration, 1)
+		type result struct {
+			d   time.Duration
+			err error
+		}
+		done := make(chan result, 1)
 		go func() {
-			d, _ := ms.Leave(ctx)
-			done <- d
+			d, err := ms.Leave(ctx)
+			done <- result{d, err}
 		}()
-		var d time.Duration
+		var left result
 		select {
-		case d = <-done:
+		case left = <-done:
 		case <-ctx.Done():
+			left.err = ctx.Err()
 		}
 		expired := ctx.Err() != nil
 		a.post(func() {
@@ -415,10 +444,11 @@ func (a *app) togetherMultiLeave() {
 				a.together.ms = newMultiTogetherSession(a.profile.ID)
 			}
 			a.together.busy = ""
-			if d > end.length {
-				end.length = d
-			}
+			end.length = max(end.length, left.d)
 			a.togetherLeft(end)
+			if left.err != nil && !errors.Is(left.err, together.ErrEnded) {
+				a.say("together", "已在本机退出，未能确认服务器已退出房间")
+			}
 		})
 	}()
 	a.redraw()
@@ -445,7 +475,6 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	go a.togetherMultiLoop(t.gen, t.ms, t.stop)
 	if follow != nil {
 		a.togetherMultiFollow(t.gen, follow, true)
-		t.fresh = false
 	}
 	if quiet {
 		a.say("together", "多人一起听还在继续")
@@ -468,7 +497,7 @@ func (a *app) togetherMultiLoop(gen int, ms *together.MultiSession, stop <-chan 
 		}
 		f, err := ms.Poll()
 		room, ok := ms.Room()
-		slow := ms.Delay() > 4*time.Second
+		slow := err != nil && ms.Delay() > 4*time.Second
 		a.onMain(func() { a.togetherMultiPolled(gen, f, err, room, ok, slow) })
 	}
 }
@@ -497,7 +526,17 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 	}
 	if f != nil {
 		a.togetherMultiFollow(gen, f, t.fresh)
-		t.fresh = false
+	} else if t.mpending != nil && !t.mresolving {
+		// Poll need not repeat an unchanged snapshot after a failed lookup.
+		a.togetherMultiFollow(gen, t.mpending, t.fresh)
+	}
+	if err == nil && t.ms != nil && !t.mlocalPaused && !a.pl.Loading() && a.pl.Playing() {
+		song, pos, _ := t.ms.Position()
+		if song != "" && song == roomSong(a.pl.Current()) && (a.pl.Position()-pos).Abs() > 3*time.Second {
+			t.applying = true
+			a.pl.Seek(pos)
+			t.applying = false
+		}
 	}
 	if changed {
 		a.redraw()
@@ -505,7 +544,7 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 }
 
 func sameMultiRoom(a, b together.MultiRoom) bool {
-	if a.ID != b.ID || a.OnlineCount != b.OnlineCount || a.StatusText != b.StatusText ||
+	if a.ID != b.ID || a.Creator != b.Creator || a.OnlineCount != b.OnlineCount || a.StatusText != b.StatusText ||
 		a.Permission != b.Permission || len(a.Members) != len(b.Members) ||
 		!a.NextAddAt.Equal(b.NextAddAt) {
 		return false
@@ -520,10 +559,13 @@ func sameMultiRoom(a, b together.MultiRoom) bool {
 
 // togetherMultiFollow resolves any unknown tracks in f and applies them to the player.
 func (a *app) togetherMultiFollow(gen int, f *together.MultiFollow, fresh bool) {
-	if f == nil || f.Play.Song == "" {
+	t := &a.together
+	if gen != t.gen || !a.inMultiTogether() || f == nil || f.Play.Song == "" || (f.Version > 0 && f.Version < t.mversion) {
 		return
 	}
-	t := &a.together
+	t.mversion = max(t.mversion, f.Version)
+	t.mpending, t.mresolving = nil, false
+	t.fresh = t.fresh || fresh
 	if t.mtracks == nil {
 		t.mtracks = map[string]music.Track{}
 	}
@@ -545,29 +587,52 @@ func (a *app) togetherMultiFollow(gen int, f *together.MultiFollow, fresh bool) 
 			missing = append(missing, id)
 		}
 	}
-	if len(missing) > 0 {
-		go func() {
-			tracks, err := sourceDetails(accountSource(), missing)
-			a.post(func() {
-				if gen != a.together.gen || !a.together.in || !a.together.multi {
-					return
-				}
-				if err != nil && len(tracks) == 0 {
-					a.say("together", "房间里的歌没能载入，稍后会再试")
-					return
-				}
-				if a.together.mtracks == nil {
-					a.together.mtracks = map[string]music.Track{}
-				}
-				for _, tr := range tracks {
-					a.together.mtracks[tr.ID] = tr
-				}
-				a.togetherMultiPlay(f, fresh)
-			})
-		}()
+	// Don't hold up a known current song while fetching the rest of the queue.
+	if _, ok := t.mtracks[f.Play.Song]; ok {
+		a.togetherMultiPlay(f, t.fresh)
+	}
+	if len(missing) == 0 {
 		return
 	}
-	a.togetherMultiPlay(f, fresh)
+	// Even two updates with the same server version have distinct identities.
+	pending := *f
+	if _, ok := t.mtracks[f.Play.Song]; ok {
+		pending.SongChanged, pending.ForceSync = false, false
+	}
+	pending.ListChanged = true
+	t.mpending, t.mresolving = &pending, true
+	source := accountSource()
+	go func() {
+		tracks, _ := sourceDetails(source, missing)
+		a.post(func() { a.togetherMultiResolved(gen, &pending, missing, tracks) })
+	}()
+}
+
+// togetherMultiResolved keeps incomplete snapshots for the next poll, never
+// substituting a queued song for a current song whose details are missing.
+func (a *app) togetherMultiResolved(gen int, f *together.MultiFollow, missing []string, tracks []music.Track) {
+	t := &a.together
+	if gen != t.gen || !a.inMultiTogether() || t.mpending != f {
+		return
+	}
+	t.mresolving = false
+	for _, tr := range tracks {
+		if shareable(&tr) {
+			t.mtracks[tr.ID] = tr
+		}
+	}
+	if _, ok := t.mtracks[f.Play.Song]; !ok {
+		a.say("together", "房间里的歌没能载入，稍后会再试")
+		return
+	}
+	a.togetherMultiPlay(f, t.fresh)
+	for _, id := range missing {
+		if _, ok := t.mtracks[id]; !ok {
+			f.SongChanged, f.ForceSync = false, false
+			return
+		}
+	}
+	t.mpending = nil
 }
 
 func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
@@ -575,16 +640,17 @@ func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
 	if !t.in || !t.multi || f == nil || f.Play.Song == "" {
 		return
 	}
+	current, ok := t.mtracks[f.Play.Song]
+	if !ok {
+		return
+	}
+	t.fresh = false
 	prevSong := t.mcur.Song
 	t.mcur = f.Play
 	t.mqueue = slices.Clone(f.Next)
 
-	tracks := make([]music.Track, 0, 1+len(f.Next))
-	seen := map[string]bool{}
-	if tr, ok := t.mtracks[f.Play.Song]; ok {
-		tracks = append(tracks, tr)
-		seen[tr.ID] = true
-	}
+	tracks := []music.Track{current}
+	seen := map[string]bool{current.ID: true}
 	for _, ns := range f.Next {
 		if tr, ok := t.mtracks[ns.Song]; ok && !seen[tr.ID] {
 			tracks = append(tracks, tr)
@@ -592,28 +658,29 @@ func (a *app) togetherMultiPlay(f *together.MultiFollow, fresh bool) {
 		}
 	}
 
-	if len(tracks) > 0 {
-		t.applying = true
-		defer func() { t.applying = false }()
-
-		cur := a.pl.Current()
-		curID := roomSong(cur)
-		playing := !t.mlocalPaused
-		if f.SongChanged || f.ListChanged || curID != f.Play.Song || fresh {
-			a.pl.Share(tracks, nil, player.ModeLoop, 0, f.Position, playing)
-		} else if playing && f.ForceSync {
-			if d := a.pl.Position() - f.Position; !a.pl.Loading() && (d > 2500*time.Millisecond || d < -2500*time.Millisecond) {
-				a.pl.Seek(f.Position)
-			}
-			if !a.pl.Playing() {
-				a.pl.SetPlaying(true)
-			}
+	t.applying = true
+	defer func() { t.applying = false }()
+	pos := f.Position
+	if t.ms != nil {
+		// Metadata may have taken seconds to arrive. Use the live clock.
+		if song, live, _ := t.ms.Position(); song == f.Play.Song {
+			pos = live
 		}
-		if prevSong != "" && prevSong != f.Play.Song && !fresh {
-			t.songs++
-			if tr, ok := t.mtracks[f.Play.Song]; ok && tr.Name != "" {
-				a.say("together", "房间切到了《"+tr.Name+"》")
-			}
+	}
+	same := roomSong(a.pl.Current()) == f.Play.Song
+	playing := !t.mlocalPaused
+	if f.SongChanged || f.ListChanged || !same || fresh {
+		a.pl.Share(tracks, nil, player.ModeLoop, 0, pos, playing)
+	}
+	// Share retains an already loaded track, including its old pause and position.
+	if same && playing && (fresh || f.ForceSync || f.SongChanged) {
+		a.pl.Seek(pos)
+		a.pl.SetPlaying(true)
+	}
+	if prevSong != "" && prevSong != f.Play.Song && !fresh {
+		t.songs++
+		if current.Name != "" {
+			a.say("together", "房间切到了《"+current.Name+"》")
 		}
 	}
 	a.redraw()
@@ -690,7 +757,7 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 }
 
 func (a *app) togetherMultiAddSong(tr music.Track) {
-	if !shareable(&tr) {
+	if !a.togetherMultiCanAdd() || !shareable(&tr) {
 		a.say("together", "这首歌不能点到一起听里")
 		return
 	}
@@ -702,7 +769,7 @@ func (a *app) togetherMultiAddSong(tr music.Track) {
 }
 
 func (a *app) togetherMultiTopSong(s music.MultiRoomSong) {
-	if s.Song == "" || s.BizID == "" {
+	if !a.togetherMultiCanTop() || s.Song == "" || s.BizID == "" {
 		return
 	}
 	name := s.Song
@@ -714,7 +781,7 @@ func (a *app) togetherMultiTopSong(s music.MultiRoomSong) {
 
 func (a *app) togetherMultiSwitchSong() {
 	cur := a.together.mcur
-	if cur.Song == "" {
+	if !a.togetherMultiCanSwitch() || cur.Song == "" {
 		return
 	}
 	a.togetherMultiOperate(music.MultiSongOp{Type: music.MultiOpSwitch, Song: cur.Song, BizID: cur.BizID}, "已切歌")

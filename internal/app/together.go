@@ -41,6 +41,9 @@ type togetherState struct {
 	mqueue       []music.MultiRoomSong
 	mtracks      map[string]music.Track
 	mlocalPaused bool
+	mpending     *together.MultiFollow // newest snapshot still missing track details
+	mresolving   bool
+	mversion     int64
 	createMode   int // 0 = two-person, 1 = multi-person in the start panel
 
 	// unstable is whether the room stopped answering for a while.
@@ -159,6 +162,7 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 func (a *app) togetherStop() {
 	t := &a.together
 	t.sent, t.invite = nil, nil
+	t.mpending, t.mresolving, t.mversion = nil, false, 0
 	if t.stop != nil {
 		close(t.stop)
 		t.stop = nil

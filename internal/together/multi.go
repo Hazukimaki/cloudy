@@ -15,6 +15,11 @@ const (
 	multiPollEvery   = 2 * time.Second
 	multiStatusEvery = 6 * time.Second
 	multiDriftLimit  = 3 * time.Second
+	// The room says how often to beat. We keep to its pace, within what
+	// the player can stay in step with: the beat is what says what plays,
+	// and a song that changes must be noticed.
+	multiBeatMin = 2 * time.Second
+	multiBeatMax = 10 * time.Second
 )
 
 // MultiFollow is what a multi-person room asks of the player here. Unlike a
@@ -46,11 +51,18 @@ type MultiRoom struct {
 
 // MultiSession keeps a player in step with a multi-person listening room of a
 // source's MultiTogether group. Its methods are safe for concurrent use.
+//
+// Serialize playback updates separately from state reads. Leave and Forget
+// invalidate in-flight updates without waiting for a network round trip.
 type MultiSession struct {
 	api music.MultiTogether
 	me  string
 	now func() time.Time
 
+	// Acquire op before mu, never while holding mu.
+	op sync.Mutex
+
+	// mu guards the fields below.
 	mu         sync.Mutex
 	room       MultiRoom
 	version    int64
@@ -61,7 +73,12 @@ type MultiSession struct {
 	playDur    time.Duration
 	playAt     time.Time
 	nextStatus time.Time
-	failures   int
+	// beatEvery is the interval requested by the last successful heartbeat.
+	beatEvery time.Duration
+	failures  int
+	// gen rises when the room is dropped, so that an answer on its way
+	// back is dropped with it.
+	gen int64
 }
 
 // NewMulti starts a multi-person room session for the account me.
@@ -97,11 +114,11 @@ func (s *MultiSession) Position() (song string, pos, dur time.Duration) {
 	return s.playSong, p, s.playDur
 }
 
-// Delay is how long to wait before the next Poll: 2 s, backing off on failures.
+// Delay follows the server's heartbeat interval, backing off on failures.
 func (s *MultiSession) Delay() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := multiPollEvery
+	d := max(multiPollEvery, s.beatEvery)
 	for i := 0; i < s.failures && d < maxDelay; i++ {
 		d *= 2
 	}
@@ -110,26 +127,36 @@ func (s *MultiSession) Delay() time.Duration {
 
 // Restore finds a multi-person room the account is already in.
 func (s *MultiSession) Restore() (MultiRoom, *MultiFollow, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	gen := s.genOf()
+	s.op.Lock()
+	defer s.op.Unlock()
+	if err := s.checkGen(gen); err != nil {
+		return MultiRoom{}, nil, false, err
+	}
 	sent := s.now()
 	st, err := s.api.Status(context.Background())
 	if err != nil || st.Room == nil || st.Room.ID == "" || st.Room.Closed {
 		return MultiRoom{}, nil, false, err
 	}
 	got := s.now()
-	s.attach(st, got)
-	f := s.applyPlayback(st.Playback, halfRTT(sent, got), true)
-	return s.cloneRoomLocked(), f, true, nil
+	room, f, err := s.takeRoom(gen, st, got, halfRTT(sent, got))
+	if err != nil {
+		return MultiRoom{}, nil, false, err
+	}
+	return room, f, true, nil
 }
 
 // Create opens a multi-person room starting at song, or takes up one the
 // account is already in.
 func (s *MultiSession) Create(song string, nextSongs []string, played time.Duration, invite []string) (MultiRoom, *MultiFollow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.room.ID != "" {
-		return s.cloneRoomLocked(), nil, ErrInRoom
+	gen := s.genOf()
+	s.op.Lock()
+	defer s.op.Unlock()
+	if err := s.checkGen(gen); err != nil {
+		return MultiRoom{}, nil, err
+	}
+	if r, ok := s.Room(); ok {
+		return r, nil, ErrInRoom
 	}
 	sent := s.now()
 	st, err := s.api.Status(context.Background())
@@ -138,9 +165,10 @@ func (s *MultiSession) Create(song string, nextSongs []string, played time.Durat
 	}
 	if st.Room != nil && st.Room.ID != "" && !st.Room.Closed {
 		got := s.now()
-		s.attach(st, got)
-		f := s.applyPlayback(st.Playback, halfRTT(sent, got), true)
-		return s.cloneRoomLocked(), f, nil
+		return s.takeRoom(gen, st, got, halfRTT(sent, got))
+	}
+	if err := s.checkGen(gen); err != nil {
+		return MultiRoom{}, nil, err
 	}
 	sent = s.now()
 	st, err = s.api.Create(context.Background(), song, nextSongs, max(played.Milliseconds(), 0), invite)
@@ -151,13 +179,12 @@ func (s *MultiSession) Create(song string, nextSongs []string, played time.Durat
 		return MultiRoom{}, nil, errors.New("together: empty multi room")
 	}
 	got := s.now()
-	s.attach(st, got)
-	f := s.applyPlayback(st.Playback, halfRTT(sent, got), true)
-	return s.cloneRoomLocked(), f, nil
+	return s.takeRoom(gen, st, got, halfRTT(sent, got))
 }
 
 // Join joins the multi-person room named by link.
 func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
+	gen := s.genOf()
 	inv, err := s.api.Parse(context.Background(), link)
 	if err != nil {
 		return MultiRoom{}, nil, err
@@ -165,10 +192,13 @@ func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
 	if inv.Follow {
 		return MultiRoom{}, nil, music.ErrFollowRoom
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.room.ID != "" {
-		return s.cloneRoomLocked(), nil, ErrInRoom
+	s.op.Lock()
+	defer s.op.Unlock()
+	if err := s.checkGen(gen); err != nil {
+		return MultiRoom{}, nil, err
+	}
+	if r, ok := s.Room(); ok {
+		return r, nil, ErrInRoom
 	}
 	sent := s.now()
 	st, err := s.api.Status(context.Background())
@@ -180,9 +210,10 @@ func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
 			return MultiRoom{}, nil, ErrInRoom
 		}
 		got := s.now()
-		s.attach(st, got)
-		f := s.applyPlayback(st.Playback, halfRTT(sent, got), true)
-		return s.cloneRoomLocked(), f, nil
+		return s.takeRoom(gen, st, got, halfRTT(sent, got))
+	}
+	if err := s.checkGen(gen); err != nil {
+		return MultiRoom{}, nil, err
 	}
 	sent = s.now()
 	st, err = s.api.Join(context.Background(), inv.Room, inv.Inviter)
@@ -193,9 +224,7 @@ func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
 		return MultiRoom{}, nil, errors.New("together: empty multi room")
 	}
 	got := s.now()
-	s.attach(st, got)
-	f := s.applyPlayback(st.Playback, halfRTT(sent, got), true)
-	return s.cloneRoomLocked(), f, nil
+	return s.takeRoom(gen, st, got, halfRTT(sent, got))
 }
 
 // Invite invites users into the current multi-person room.
@@ -223,17 +252,26 @@ func (s *MultiSession) Link(ctx context.Context) (string, error) {
 // Operate performs a song operation (ADD, TOP, LIKE, SWITCH) in the current room.
 // Any updated playback snapshot returned by the server is applied immediately.
 func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*MultiFollow, string, error) {
+	gen := s.genOf()
+	s.op.Lock()
+	defer s.op.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.room.ID == "" {
+	id, stale := s.room.ID, s.gen != gen
+	s.mu.Unlock()
+	if id == "" || stale {
 		return nil, "", ErrEnded
 	}
 	sent := s.now()
-	res, err := s.api.Operate(ctx, s.room.ID, op)
+	res, err := s.api.Operate(ctx, id, op)
 	if err != nil {
-		return nil, "", s.fail(err)
+		return nil, "", s.noteFailure(gen, err)
 	}
 	got := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return nil, "", ErrEnded
+	}
 	if res.NextAddMS > 0 {
 		s.room.NextAddAt = got.Add(time.Duration(res.NextAddMS) * time.Millisecond)
 	} else if op.Type == music.MultiOpAdd && res.OK {
@@ -241,7 +279,7 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 	}
 	var f *MultiFollow
 	if res.Playback != nil {
-		f = s.applyPlayback(res.Playback, halfRTT(sent, got), op.Type == music.MultiOpSwitch)
+		f = s.applyPlaybackLocked(res.Playback, halfRTT(sent, got), op.Type == music.MultiOpSwitch)
 	}
 	if !res.OK {
 		msg := res.Message
@@ -256,38 +294,60 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 // Poll refreshes playback state via heartbeat and periodically refreshes room
 // members and permissions via Status. ErrEnded means the room is gone.
 func (s *MultiSession) Poll() (*MultiFollow, error) {
+	gen := s.genOf()
+	s.op.Lock()
+	defer s.op.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.room.ID == "" {
+	id, stale := s.room.ID, s.gen != gen
+	wantStatus := !s.now().Before(s.nextStatus)
+	s.mu.Unlock()
+	if id == "" || stale {
 		return nil, nil
 	}
-	now := s.now()
+
 	var f *MultiFollow
-	if !now.Before(s.nextStatus) {
+	if wantStatus {
 		sent := s.now()
 		st, err := s.api.Status(context.Background())
 		if err != nil {
-			return nil, s.fail(err)
-		}
-		if st.Room == nil || st.Room.ID != s.room.ID || st.Room.Closed {
-			s.reset()
-			return nil, ErrEnded
+			return nil, s.noteFailure(gen, err)
 		}
 		got := s.now()
-		s.attach(st, got)
+		s.mu.Lock()
+		if s.gen != gen {
+			s.mu.Unlock()
+			return nil, ErrEnded
+		}
+		if st.Room == nil || st.Room.ID != id || st.Room.Closed {
+			s.resetLocked()
+			s.mu.Unlock()
+			return nil, ErrEnded
+		}
+		s.attachLocked(st, got)
 		s.nextStatus = got.Add(multiStatusEvery)
 		if st.Playback != nil {
-			f = s.applyPlayback(st.Playback, halfRTT(sent, got), false)
+			f = s.applyPlaybackLocked(st.Playback, halfRTT(sent, got), false)
 		}
+		s.mu.Unlock()
 	}
 	sent := s.now()
-	beat, err := s.api.Heartbeat(context.Background(), s.room.ID)
+	beat, err := s.api.Heartbeat(context.Background(), id)
 	if err != nil {
-		return nil, s.fail(err)
+		// Status may have already advanced the session; don't lose its update.
+		err = s.noteFailure(gen, err)
+		if errors.Is(err, ErrEnded) {
+			return nil, err
+		}
+		return f, err
 	}
 	got := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return nil, ErrEnded
+	}
 	if beat.Closed {
-		s.reset()
+		s.resetLocked()
 		return nil, ErrEnded
 	}
 	if beat.OnlineSeconds > s.room.OnlineSeconds {
@@ -299,10 +359,11 @@ func (s *MultiSession) Poll() (*MultiFollow, error) {
 		s.room.NextAddAt = time.Time{}
 	}
 	if beat.Playback != nil {
-		if bf := s.applyPlayback(beat.Playback, halfRTT(sent, got), false); bf != nil {
+		if bf := s.applyPlaybackLocked(beat.Playback, halfRTT(sent, got), false); bf != nil {
 			f = bf
 		}
 	}
+	s.beatEvery = time.Duration(min(max(beat.NextMS, multiBeatMin.Milliseconds()), multiBeatMax.Milliseconds())) * time.Millisecond
 	s.failures = 0
 	return f, nil
 }
@@ -311,13 +372,15 @@ func (s *MultiSession) Poll() (*MultiFollow, error) {
 // listening duration.
 func (s *MultiSession) Leave(ctx context.Context) (time.Duration, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.room.ID == "" {
-		return 0, nil
-	}
 	id := s.room.ID
 	dur := time.Duration(s.room.OnlineSeconds) * time.Second
-	s.reset()
+	// The room is gone here, whatever the server answers: a call that is
+	// on its way must not bring it back.
+	s.resetLocked()
+	s.mu.Unlock()
+	if id == "" {
+		return 0, nil
+	}
 	return dur, s.api.Leave(ctx, id)
 }
 
@@ -325,16 +388,49 @@ func (s *MultiSession) Leave(ctx context.Context) (time.Duration, error) {
 func (s *MultiSession) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reset()
+	s.resetLocked()
 }
 
-func (s *MultiSession) attach(st music.MultiRoomState, now time.Time) {
+// genOf is the room's generation, for a call that is on its way to the
+// server to check against when it comes back.
+func (s *MultiSession) genOf() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
+}
+
+// checkGen reports ErrEnded when the room has been dropped since gen was
+// taken: a call that is on its way must not go on.
+func (s *MultiSession) checkGen(gen int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return ErrEnded
+	}
+	return nil
+}
+
+// takeRoom takes the room state the server sent as ours, when the session is
+// still in the room it asked about.
+func (s *MultiSession) takeRoom(gen int64, st music.MultiRoomState, got time.Time, rttHalf time.Duration) (MultiRoom, *MultiFollow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return MultiRoom{}, nil, ErrEnded
+	}
+	s.attachLocked(st, got)
+	f := s.applyPlaybackLocked(st.Playback, rttHalf, true)
+	return s.cloneRoomLocked(), f, nil
+}
+
+// attachLocked takes the room state the server sent as ours.
+func (s *MultiSession) attachLocked(st music.MultiRoomState, now time.Time) {
 	r := st.Room
 	if r == nil {
 		return
 	}
 	if r.ID != s.room.ID {
-		s.reset()
+		s.clearLocked()
 		s.room.ID = r.ID
 		s.nextStatus = now.Add(multiStatusEvery)
 	}
@@ -356,12 +452,12 @@ func (s *MultiSession) attach(st music.MultiRoomState, now time.Time) {
 	}
 }
 
-func (s *MultiSession) applyPlayback(p *music.MultiRoomPlayback, rttHalf time.Duration, force bool) *MultiFollow {
+func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf time.Duration, force bool) *MultiFollow {
 	if p == nil || p.Play == nil || p.Play.Song == "" {
 		return nil
 	}
-	// Ignore strictly older snapshots unless this is an explicit force refresh.
-	if !force && p.Version > 0 && s.version > 0 && p.Version < s.version {
+	// A forced alignment must not roll back an already newer room clock.
+	if p.Version > 0 && p.Version < s.version {
 		return nil
 	}
 	now := s.now()
@@ -412,21 +508,38 @@ func (s *MultiSession) cloneRoomLocked() MultiRoom {
 	return r
 }
 
-func (s *MultiSession) reset() {
+// resetLocked puts the session in no room, and ends its generation: a call
+// that is on its way to the server is dropped when it comes back.
+func (s *MultiSession) resetLocked() {
+	s.clearLocked()
+	s.gen++
+}
+
+// clearLocked puts the session in no room, as it is.
+func (s *MultiSession) clearLocked() {
 	s.room = MultiRoom{}
 	s.version = 0
 	s.playSong, s.playBizID, s.nextKey = "", "", ""
 	s.playPos, s.playDur, s.playAt = 0, 0, time.Time{}
 	s.nextStatus = time.Time{}
+	s.beatEvery = 0
 	s.failures = 0
 }
 
-func (s *MultiSession) fail(err error) error {
+// noteFailure counts err as a failed call; a room the source says is gone
+// ends here. A call that belongs to a room that has been dropped is counted
+// for nothing.
+func (s *MultiSession) noteFailure(gen int64, err error) error {
 	if err == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return ErrEnded
+	}
 	if errors.Is(err, music.ErrRoomEnded) {
-		s.reset()
+		s.resetLocked()
 		return ErrEnded
 	}
 	s.failures++
