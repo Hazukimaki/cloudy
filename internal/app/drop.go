@@ -77,6 +77,9 @@ func droppedTracks(paths []string, artDir string) (tracks []music.Track, other i
 // and keeps what was queued after them: in place of the queue, a song
 // dropped alone was all there was to skip to, and played again.
 func (a *app) playDropped(tracks []music.Track, other int) {
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	if len(tracks) == 0 {
 		a.toast = "没有找到支持的音频文件"
 		a.redraw()

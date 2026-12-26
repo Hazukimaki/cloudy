@@ -334,6 +334,8 @@ func (l *trackList) clicked(i int) {
 	switch {
 	case a.rowsBatchActive():
 		a.clickBatch(l.tracks, i, ui.Current().Modifiers())
+	case a.inMultiTogether():
+		a.togetherMultiInterceptTrack(*tr)
 	case !tr.Unavailable && search:
 		// A song searched for joins what plays, after the one
 		// playing, rather than the results replacing the queue.

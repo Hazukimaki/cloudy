@@ -93,6 +93,9 @@ func (a *app) playSimilar(s music.WikiSong) {
 				a.say("wiki", "没能播放「"+s.Name+"」")
 				return
 			}
+			if a.togetherMultiInterceptTrack(tracks[0]) {
+				return
+			}
 			a.pl.PlayNext(tracks[:1])
 			a.pl.Next()
 		})

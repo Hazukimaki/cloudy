@@ -151,6 +151,9 @@ func (a *app) playFM() {
 
 // startRadio plays the radio name, or says it can't, as failed.
 func (a *app) startRadio(name, failed string) {
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	req := a.requestRadio(name)
 	feed := a.radioFeed(name)
 	feed(func(tracks []music.Track) {
@@ -249,6 +252,9 @@ func (a *app) startHeartMode() {
 		a.openLogin()
 		return
 	}
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	pid := a.likedPlaylist()
 	if pid.IsZero() {
 		a.toast = "喜欢一些歌曲后，即可开启心动模式"
@@ -317,6 +323,9 @@ func (a *app) heartPick(tr *music.Track) bool {
 
 // heartFrom plays tr in heart mode, which goes on with songs like it.
 func (a *app) heartFrom(tr music.Track) {
+	if a.togetherMultiInterceptTrack(tr) {
+		return
+	}
 	a.cancelRadioStart()
 	a.pl.PlayRadio(heartRadio, []music.Track{tr}, a.radioFeed(heartRadio))
 }

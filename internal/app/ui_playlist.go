@@ -442,6 +442,12 @@ func longTime(d time.Duration) string {
 // the queue, or, as the settings choose, the song alone after the one
 // playing, as a song searched for always does.
 func (a *app) playPicked(tracks []music.Track, i int) {
+	if a.inMultiTogether() {
+		if i >= 0 && i < len(tracks) {
+			a.togetherMultiInterceptTrack(tracks[i])
+		}
+		return
+	}
 	if a.settings.ClickAdds {
 		a.pl.PlayNow(tracks[i])
 		return
@@ -495,6 +501,9 @@ func sameSong(x, y *music.Track) bool {
 
 // playList plays tracks from the first that can, shuffled or not.
 func (a *app) playList(tracks []music.Track, shuffled bool) {
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	if shuffled {
 		// Shuffled, from any song that plays: not always the first.
 		a.pl.SetMode(player.ModeShuffle)

@@ -44,6 +44,9 @@ func (a *app) playWanted(ref music.Ref) {
 	req := a.playlistPlay.req
 	a.playlistPlay = nil
 	if pl := a.playlists[ref]; pl != nil && a.acceptPlay(req) {
+		if a.togetherMultiBlockListPlay() {
+			return
+		}
 		a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
 	}
 }

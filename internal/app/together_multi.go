@@ -102,6 +102,49 @@ func (a *app) controlSeek(to time.Duration) {
 	a.pl.Seek(to)
 }
 
+// togetherMultiInterceptTrack handles selecting a single track while in a
+// multi-person room (for both host and non-host): instead of replacing local
+// playback, a shareable song is recommended/added to the room.
+func (a *app) togetherMultiInterceptTrack(tr music.Track) bool {
+	if !a.inMultiTogether() {
+		return false
+	}
+	if !shareable(&tr) {
+		a.say("together", "多人一起听中不能直接播放其他歌曲，退出房间后再试")
+		return true
+	}
+	if !a.togetherMultiCanAdd() {
+		a.say("together", "当前多人房间暂不支持点歌")
+		return true
+	}
+	a.togetherMultiAddSong(tr)
+	return true
+}
+
+// togetherMultiBlockListPlay prevents starting a playlist, album, radio, or
+// podcast while in a multi-person room (for both host and non-host).
+func (a *app) togetherMultiBlockListPlay() bool {
+	if !a.inMultiTogether() {
+		return false
+	}
+	a.say("together", "多人一起听中不能直接播放歌单，请点选单曲推荐到房间")
+	return true
+}
+
+// togetherMultiJumpQueue handles picking a queued song in Now Playing's 选歌
+// wall or the mini queue while in a multi-person room.
+func (a *app) togetherMultiJumpQueue(songID string) bool {
+	if !a.inMultiTogether() {
+		return false
+	}
+	if !a.togetherMultiCanSwitch() {
+		a.say("together", "仅房主可切歌")
+		return true
+	}
+	a.togetherMultiPlayQueued(songID)
+	return true
+}
+
 // togetherMultiQueueEntry looks up songID in the room's upcoming queue.
 func (a *app) togetherMultiQueueEntry(songID string) (int, music.MultiRoomSong, bool) {
 	for i, ms := range a.together.mqueue {

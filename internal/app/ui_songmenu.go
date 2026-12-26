@@ -192,6 +192,14 @@ func (a *app) withCoverAction(groups [][]menuAction, tr *music.Track) [][]menuAc
 
 // playNext puts tracks right after the song playing, and says so.
 func (a *app) playNext(tracks []music.Track) {
+	if a.inMultiTogether() {
+		if len(tracks) == 1 {
+			a.togetherMultiInterceptTrack(tracks[0])
+		} else {
+			a.togetherMultiBlockListPlay()
+		}
+		return
+	}
 	n := a.pl.PlayNext(tracks)
 	switch {
 	case n == 0:

@@ -592,3 +592,119 @@ func TestTogetherMultiHostVsGuestPermissions(t *testing.T) {
 		}
 	}
 }
+
+// Both host and guest in a multi-person room cannot directly play songs from
+// playlists or replace the queue: clicking a track recommends it to the room,
+// playing a playlist is blocked, and 选歌 only switches for the host.
+func TestTogetherMultiBlocksDirectPlayAndRecommends(t *testing.T) {
+	for _, isHost := range []bool{true, false} {
+		api := &stubMultiAPI{
+			state: music.MultiRoomState{
+				Room: &music.MultiRoom{
+					ID: "mr1", Creator: "1", OnlineCount: 2,
+					Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+				},
+				Playback: &music.MultiRoomPlayback{
+					Play: &music.MultiRoomSong{Song: "1", BizID: "b1"},
+					Next: []music.MultiRoomSong{{Song: "2", BizID: "b2"}},
+				},
+			},
+			opRes: music.MultiSongOpResult{OK: true},
+		}
+		me := "2"
+		if isHost {
+			me = "1"
+		}
+		a := newTestApp()
+		a.profile = &music.Account{ID: me, Name: "Me"}
+		tr1 := privateSong("1", "一")
+		tr2 := privateSong("2", "二")
+		tr9 := privateSong("9", "九")
+		a.pl.Cue([]music.Track{tr1, tr2})
+		a.together.ms = together.NewMulti(api, me, time.Now)
+		if _, _, _, err := a.together.ms.Restore(); err != nil {
+			t.Fatal(err)
+		}
+		a.together.in = true
+		a.together.multi = true
+		a.together.mroom = together.MultiRoom{
+			ID: "mr1", Creator: "1", OnlineCount: 2,
+			Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+		}
+		a.together.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+		a.together.mqueue = []music.MultiRoomSong{{Song: "2", BizID: "b2"}}
+
+		// Whole-playlist play is blocked for both host and guest.
+		a.playList([]music.Track{tr9}, false)
+		if a.pl.Current().ID != "1" {
+			t.Fatalf("host=%v: playList replaced current track with %s", isHost, a.pl.Current().ID)
+		}
+
+		// Picking a track from a playlist recommends (ADD) it instead of playing locally.
+		a.playPicked([]music.Track{tr9}, 0)
+		if a.pl.Current().ID != "1" {
+			t.Fatalf("host=%v: playPicked replaced current track with %s", isHost, a.pl.Current().ID)
+		}
+		deadline := time.After(3 * time.Second)
+		for {
+			api.mu.Lock()
+			n := len(api.ops)
+			var op music.MultiSongOp
+			if n > 0 {
+				op = api.ops[0]
+			}
+			api.mu.Unlock()
+			if n > 0 {
+				if op.Type != music.MultiOpAdd || op.Song != "9" {
+					t.Fatalf("host=%v: playPicked op = %+v, want ADD song 9", isHost, op)
+				}
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("host=%v: timed out waiting for MultiOpAdd", isHost)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+
+		// Clear busy so 选歌 check can run cleanly.
+		a.together.busy = ""
+		// 选歌 (wall/mini queue) jump: blocked for guest, switches via room for host.
+		if !a.togetherMultiJumpQueue("2") {
+			t.Fatalf("host=%v: togetherMultiJumpQueue returned false", isHost)
+		}
+		if a.pl.Current().ID != "1" {
+			t.Fatalf("host=%v: togetherMultiJumpQueue jumped locally instead of room sync", isHost)
+		}
+		if !isHost {
+			api.mu.Lock()
+			gotOps := len(api.ops)
+			api.mu.Unlock()
+			if gotOps != 1 {
+				t.Fatalf("guest wall jump sent extra op: %+v", api.ops)
+			}
+		} else {
+			deadline = time.After(3 * time.Second)
+			for {
+				api.mu.Lock()
+				n := len(api.ops)
+				var op music.MultiSongOp
+				if n > 1 {
+					op = api.ops[1]
+				}
+				api.mu.Unlock()
+				if n > 1 {
+					if op.Type != music.MultiOpSwitch || op.Song != "1" {
+						t.Fatalf("host wall jump op = %+v, want SWITCH song 1", op)
+					}
+					break
+				}
+				select {
+				case <-deadline:
+					t.Fatal("host: timed out waiting for SWITCH op")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+		}
+	}
+}

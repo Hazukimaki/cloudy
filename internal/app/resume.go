@@ -265,5 +265,8 @@ func spotIn(tracks []music.Track, s listSpot) (int, time.Duration, bool) {
 
 // resumeList plays pl from where it was left, as the mode is.
 func (a *app) resumeList(pl *music.Playlist, i int, at time.Duration) {
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	a.pl.PlayQueueAt(pl.Tracks, i, at)
 }

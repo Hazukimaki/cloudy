@@ -239,6 +239,9 @@ func (a *app) playProgram(d *podcastData, i int) {
 		queue = append(queue, d.episodes[j])
 	}
 	if len(queue) > 0 {
+		if a.togetherMultiBlockListPlay() {
+			return
+		}
 		a.pl.PlayQueue(queue, at)
 	}
 }
@@ -246,6 +249,9 @@ func (a *app) playProgram(d *podcastData, i int) {
 // playPodcast plays a podcast's episodes from the newest, from its card,
 // once it and they have loaded.
 func (a *app) playPodcast(ref music.Ref) {
+	if a.togetherMultiBlockListPlay() {
+		return
+	}
 	a.loadPodcast(ref)
 	d := a.podcasts[ref]
 	if d == nil {

@@ -115,6 +115,9 @@ func (a *app) playWallFound() {
 	play := func(music.Track) {
 		if q := a.pl.Queue(); i < len(q) && q[i].Key() == id {
 			a.closeWallFind()
+			if a.togetherMultiJumpQueue(q[i].ID) {
+				return
+			}
 			a.pl.Jump(i)
 		}
 	}

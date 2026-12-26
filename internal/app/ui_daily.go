@@ -426,7 +426,7 @@ func (a *app) dailyPlayButton(songs func() []music.Track, ours, playing func() b
 	b.OnClick(func() {
 		if ours() {
 			a.pl.TogglePlay()
-		} else {
+		} else if !a.togetherMultiBlockListPlay() {
 			a.pl.PlayQueue(songs(), firstPlayable(songs()))
 		}
 	})

@@ -331,7 +331,7 @@ func (a *app) wall(y, w, h func() float32, top, foot, frost float32) {
 			ui.LivePose(now(func() s.Transform { return s.Transform{X: ws.pan.X, Y: ws.pan.Y} })),
 		).Draggable(off, ui.DraggableOptions{Bounds: bounds, Snap: func(p ui.Point) ui.Point { return p }, Animation: glide,
 			Dragging: dragging, Shown: shown})
-		plane.Style(s.When(func() bool { return pointed() >= 0 }, s.Cursor(s.CursorPointer)))
+		plane.Style(s.When(func() bool { return pointed() >= 0 && (!a.inMultiTogether() || a.togetherMultiCanSwitch()) }, s.Cursor(s.CursorPointer)))
 		// The covers take no press of their own, which would keep it from
 		// dragging the wall: a click is the plane's, on the one under the
 		// pointer.
@@ -340,7 +340,14 @@ func (a *app) wall(y, w, h func() float32, top, foot, frost float32) {
 		plane.OnPress(pressed.Set)
 		plane.OnClick(func() {
 			i, queue := pointed(), pl.Queue()
-			if i >= 0 && i != playing() && !queue[i].Unavailable {
+			if i >= 0 && i < len(queue) && i != playing() && !queue[i].Unavailable {
+				if a.inMultiTogether() {
+					if ws.find.finding() {
+						a.closeWallFind()
+					}
+					a.togetherMultiJumpQueue(queue[i].ID)
+					return
+				}
 				if ws.find.finding() {
 					a.closeWallFind()
 				}

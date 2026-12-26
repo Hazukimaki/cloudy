@@ -306,6 +306,9 @@ func (a *app) recognizedRow(order int, result recognition.Result, when string, i
 func (a *app) playRecognized(result recognition.Result) {
 	play := func(t music.Track) {
 		a.closeSongRecognition()
+		if a.togetherMultiInterceptTrack(t) {
+			return
+		}
 		if at, ok := result.Position(time.Now()); ok {
 			a.pl.PlayNowAt(t, at)
 		} else {

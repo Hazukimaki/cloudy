@@ -273,7 +273,11 @@ func (a *app) miniQueueRow(l *live, t miniQueueSong, playing func() bool) {
 // miniQueuePlay plays t, a song of the queue clicked on, unless it plays.
 func (a *app) miniQueuePlay(t miniQueueSong, playing bool) {
 	queue := a.pl.Queue()
-	if playing || t.at >= len(queue) || queue[t.at].Key() != t.key {
+	if playing || t.at < 0 || t.at >= len(queue) || queue[t.at].Key() != t.key {
+		return
+	}
+	if a.togetherMultiJumpQueue(queue[t.at].ID) {
+		a.redraw()
 		return
 	}
 	if !t.grey {
