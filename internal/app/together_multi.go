@@ -215,7 +215,7 @@ func (a *app) togetherMultiJumpQueue() bool {
 	if !a.inMultiTogether() {
 		return false
 	}
-	a.say("together", "多人一起听由房间队列顺序播放，可右键顶歌或切下一首")
+	a.say("together", "多人一起听由房间队列顺序播放，暂不支持直接点选切歌")
 	return true
 }
 
