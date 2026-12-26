@@ -169,6 +169,10 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 					q := queue()
 					if idx >= 0 && idx < len(q.order) {
 						if _, entry, ok := a.togetherMultiQueueEntry(q.tracks[q.order[idx]].ID); ok {
+							if a.togetherMultiTopped(entry) {
+								a.say("together", "这首歌已经顶过啦")
+								return
+							}
 							a.togetherMultiTopSong(entry)
 						}
 					}
@@ -244,7 +248,11 @@ func (a *app) queuedRow(tr func() *music.Track, n func() int, playing, inHand, m
 		if a.inMultiTogether() {
 			if !ui.Untrack(playing) && a.togetherMultiCanTop() {
 				if _, entry, ok := a.togetherMultiQueueEntry(curTr.ID); ok && entry.BizID != "" {
-					acts = append([][]menuAction{{{label: "顶歌", icon: iconNext, do: func() { a.togetherMultiTopSong(entry) }}}}, acts...)
+					if a.togetherMultiTopped(entry) {
+						acts = append([][]menuAction{{{label: "已顶歌", icon: iconCheck, locked: "这首歌已经顶过啦"}}}, acts...)
+					} else {
+						acts = append([][]menuAction{{{label: "顶歌", icon: iconNext, do: func() { a.togetherMultiTopSong(entry) }}}}, acts...)
+					}
 				}
 			}
 			return acts

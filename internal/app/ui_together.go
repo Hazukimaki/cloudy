@@ -362,11 +362,16 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 						}
 					}))
 				})
-				by(func() bool { return t.busy != "" }, func(busy bool) {
-					settingAction(ink, pal.accent, "点赞", nil, busy, false).OnClick(a.togetherMultiLikeSong)
-					when(a.togetherMultiCanSwitch, func() {
-						settingAction(ink, pal.accent, "切歌", nil, busy, false).OnClick(a.togetherMultiSwitchSong)
-					})
+				settingAction(ink, pal.accent, func() string {
+					if a.togetherMultiLiked(t.mcur) {
+						return "已点赞"
+					}
+					return "点赞"
+				}, nil, func() bool {
+					return t.busy != "" || a.togetherMultiLiked(t.mcur)
+				}, false).OnClick(a.togetherMultiLikeSong)
+				when(a.togetherMultiCanSwitch, func() {
+					settingAction(ink, pal.accent, "切歌", nil, func() bool { return t.busy != "" }, false).OnClick(a.togetherMultiSwitchSong)
 				})
 			})
 		})
@@ -418,9 +423,14 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 					})
 				})
 				when(func() bool { return a.togetherMultiCanTop() && ms.BizID != "" }, func() {
-					by(func() bool { return t.busy != "" }, func(busy bool) {
-						settingAction(ink, pal.accent, "顶歌", nil, busy, false).OnClick(func() { a.togetherMultiTopSong(ms) })
-					})
+					settingAction(ink, pal.accent, func() string {
+						if a.togetherMultiTopped(ms) {
+							return "已顶歌"
+						}
+						return "顶歌"
+					}, nil, func() bool {
+						return t.busy != "" || a.togetherMultiTopped(ms)
+					}, false).OnClick(func() { a.togetherMultiTopSong(ms) })
 				})
 			})
 		})

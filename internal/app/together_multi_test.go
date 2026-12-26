@@ -1152,3 +1152,114 @@ func TestTogetherMultiSongRequesterDisplay(t *testing.T) {
 		}
 	}
 }
+
+// Like and top-song are one-shot per song instance (BizID): once done (or
+// refused as already up'd), their buttons become disabled and ignore repeat
+// clicks until the room switches to a new song instance.
+func TestTogetherMultiLikeAndTopOncePerSong(t *testing.T) {
+	api := &stubMultiAPI{
+		state: music.MultiRoomState{
+			Room: &music.MultiRoom{
+				ID: "mr-once", Creator: "1", OnlineCount: 2,
+				Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: true, TopSong: true},
+			},
+			Playback: &music.MultiRoomPlayback{
+				Play: &music.MultiRoomSong{Song: "1", BizID: "b1"},
+				Next: []music.MultiRoomSong{{Song: "2", BizID: "b2"}, {Song: "3", BizID: "b3"}},
+			},
+		},
+		opRes: music.MultiSongOpResult{OK: true},
+	}
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &music.Account{ID: "2", Name: "听众"}
+	s := &a.together
+	s.ms = together.NewMulti(api, "2", time.Now)
+	if _, _, _, err := s.ms.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	s.in, s.multi, s.open = true, true, true
+	s.since = time.Now()
+	s.mroom = together.MultiRoom{
+		ID: "mr-once", Creator: "1", OnlineCount: 2,
+		Members:    []music.User{{ID: "1", Name: "房主"}, {ID: "2", Name: "听众"}},
+		Permission: music.MultiRoomPermission{AddSong: true, SwitchSong: false, TopSong: true},
+	}
+	s.invite = &roomInvite{room: "mr-once", user: "2", link: "https://st.music.163.com/listen-together/multishare/?roomId=mr-once", done: true}
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1", RcmdUID: "1"}
+	s.mqueue = []music.MultiRoomSong{
+		{Song: "2", BizID: "b2", RcmdUID: "1"},
+		{Song: "3", BizID: "b3", System: true},
+	}
+	s.mtracks = map[string]music.Track{
+		"1": privateSong("1", "WHITE OUT"),
+		"2": privateSong("2", "Star Anthem"),
+		"3": privateSong("3", "Beethoven 9"),
+	}
+	a.pl.Cue([]music.Track{s.mtracks["1"], s.mtracks["2"], s.mtracks["3"]})
+
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Mark current song liked and first queued song topped.
+	a.togetherMultiMarkDone(music.MultiSongOp{Type: music.MultiOpLike, Song: "1", BizID: "b1"})
+	a.togetherMultiMarkDone(music.MultiSongOp{Type: music.MultiOpTop, Song: "2", BizID: "b2"})
+	// Also verify server "已经 up 过了" refusal marks the song topped.
+	a.togetherMultiMarkIfAlready(music.MultiSongOp{Type: music.MultiOpTop, Song: "3", BizID: "b3"}, "已经 up 过了")
+	a.redraw()
+	tt.Frame()
+
+	if _, ok := tt.Find("已点赞"); !ok {
+		t.Fatal("liked song should display 已点赞")
+	}
+	if _, ok := tt.Find("点赞"); ok {
+		t.Fatal("liked song should no longer display 点赞")
+	}
+	if _, ok := tt.Find("已顶歌"); !ok {
+		t.Fatal("topped song should display 已顶歌")
+	}
+	if _, ok := tt.Find("顶歌"); ok {
+		t.Fatal("all topped songs should no longer display 顶歌")
+	}
+
+	// Clicking the disabled buttons or calling helpers again sends no ops.
+	tt.Click("已点赞")
+	tt.Click("已顶歌")
+	tt.Frame()
+	a.togetherMultiLikeSong()
+	a.togetherMultiTopSong(s.mqueue[0])
+	api.mu.Lock()
+	gotOps := len(api.ops)
+	api.mu.Unlock()
+	if gotOps != 0 {
+		t.Fatalf("repeat like/top sent %d ops, want 0", gotOps)
+	}
+
+	if dir := os.Getenv("NM_MULTI_FRAMES"); dir != "" {
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, "once-dark-"+map[bool]string{false: "false", true: "true"}[dark]+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// Switching to a new song instance (new BizID) re-enables 点赞.
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1-new", RcmdUID: "1"}
+	a.redraw()
+	tt.Frame()
+	if _, ok := tt.Find("点赞"); !ok {
+		t.Fatal("new song instance should re-enable 点赞")
+	}
+}

@@ -483,6 +483,7 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	t.in, t.multi, t.mroom, t.fresh, t.mlocalPaused = true, true, room, true, false
 	t.mcur, t.mqueue = music.MultiRoomSong{}, nil
 	t.musers, t.muserAsked = map[string]music.User{}, map[string]bool{}
+	t.mliked, t.mtopped = map[string]bool{}, map[string]bool{}
 	a.togetherMultiRememberRoom(room)
 	if t.mtracks == nil {
 		t.mtracks = map[string]music.Track{}
@@ -775,9 +776,11 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 				if msg == "" {
 					msg = "操作失败，稍后再试"
 				}
+				a.togetherMultiMarkIfAlready(op, msg)
 				a.say("together", msg)
 				return
 			}
+			a.togetherMultiMarkDone(op)
 			if msg != "" {
 				a.say("together", msg)
 			} else if okMsg != "" {
@@ -804,6 +807,9 @@ func (a *app) togetherMultiTopSong(s music.MultiRoomSong) {
 	if !a.togetherMultiCanTop() || s.Song == "" || s.BizID == "" {
 		return
 	}
+	if a.togetherMultiTopped(s) {
+		return
+	}
 	name := s.Song
 	if tr, ok := a.together.mtracks[s.Song]; ok && tr.Name != "" {
 		name = "《" + tr.Name + "》"
@@ -821,10 +827,68 @@ func (a *app) togetherMultiSwitchSong() {
 
 func (a *app) togetherMultiLikeSong() {
 	cur := a.together.mcur
-	if cur.Song == "" {
+	if cur.Song == "" || a.togetherMultiLiked(cur) {
 		return
 	}
 	a.togetherMultiOperate(music.MultiSongOp{Type: music.MultiOpLike, Song: cur.Song, BizID: cur.BizID}, "已点赞当前歌曲")
+}
+
+func multiSongKey(s music.MultiRoomSong) string {
+	if s.BizID != "" {
+		return s.BizID
+	}
+	return s.Song
+}
+
+func multiOpSongKey(op music.MultiSongOp) string {
+	if op.BizID != "" {
+		return op.BizID
+	}
+	return op.Song
+}
+
+func (a *app) togetherMultiLiked(s music.MultiRoomSong) bool {
+	key := multiSongKey(s)
+	return key != "" && a.together.mliked[key]
+}
+
+func (a *app) togetherMultiTopped(s music.MultiRoomSong) bool {
+	key := multiSongKey(s)
+	return key != "" && a.together.mtopped[key]
+}
+
+func (a *app) togetherMultiMarkDone(op music.MultiSongOp) {
+	key := multiOpSongKey(op)
+	if key == "" {
+		return
+	}
+	t := &a.together
+	switch op.Type {
+	case music.MultiOpLike:
+		if t.mliked == nil {
+			t.mliked = map[string]bool{}
+		}
+		t.mliked[key] = true
+	case music.MultiOpTop:
+		if t.mtopped == nil {
+			t.mtopped = map[string]bool{}
+		}
+		t.mtopped[key] = true
+	}
+}
+
+func (a *app) togetherMultiMarkIfAlready(op music.MultiSongOp, msg string) {
+	switch op.Type {
+	case music.MultiOpTop:
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "up") || strings.Contains(msg, "顶过") || strings.Contains(msg, "已顶") {
+			a.togetherMultiMarkDone(op)
+		}
+	case music.MultiOpLike:
+		if strings.Contains(msg, "赞过") || strings.Contains(msg, "点过") || strings.Contains(msg, "已赞") {
+			a.togetherMultiMarkDone(op)
+		}
+	}
 }
 
 // togetherMultiTrackName returns the display title (and artist) for a song ID in the room.
