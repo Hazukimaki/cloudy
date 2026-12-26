@@ -44,7 +44,7 @@
 将兄弟仓库 `alkali210/cloudy-netease` 编译后，通过环境变量即可直接调试未签名本地插件（仅开发模式有效）：
 
 ```powershell
-$env:CLOUDY_DEV_NETEASE_PLUGIN = "D:\github\cloudy-netease\dist"
+$env:CLOUDY_DEV_NETEASE_PLUGIN = "D:\github\cloudy-netease\dist\plugin"
 go run .
 ```
 

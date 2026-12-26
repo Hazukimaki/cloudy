@@ -13,15 +13,32 @@ import (
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
+// devNetEaseDir locates a built local NetEase multi-together plugin from the
+// environment, the sibling cloudy-netease checkout, or the legacy dev folder.
+func devNetEaseDir(t *testing.T) string {
+	t.Helper()
+	candidates := []string{
+		os.Getenv("CLOUDY_DEV_NETEASE_PLUGIN"),
+		filepath.Join("..", "..", "..", "cloudy-netease", "dist", "plugin"),
+		filepath.Join("..", "..", "dev", "cloudy-netease-multi"),
+	}
+	for _, dir := range candidates {
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err == nil {
+			return dir
+		}
+	}
+	t.Skip("local multi-together NetEase plugin absent (build ../cloudy-netease or set CLOUDY_DEV_NETEASE_PLUGIN)")
+	return ""
+}
+
 // devNetEase loads the standalone dev NetEase plugin, as the app does in
 // development.
 func devNetEase(t *testing.T) *Plugin {
 	t.Helper()
-	dir := filepath.Join("..", "..", "dev", "cloudy-netease-multi")
-	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {
-		t.Skip("dev/cloudy-netease-multi absent")
-	}
-	p, err := Load(dir, t.TempDir(), Host{})
+	p, err := Load(devNetEaseDir(t), t.TempDir(), Host{})
 	if err != nil {
 		t.Fatal(err)
 	}

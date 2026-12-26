@@ -310,15 +310,7 @@ func TestMultiTogetherGroup(t *testing.T) {
 
 // The standalone dev NetEase multi-together plugin compiles and parses multi links.
 func TestDevNetEaseMultiPlugin(t *testing.T) {
-	dir := filepath.Join("..", "..", "dev", "cloudy-netease-multi")
-	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {
-		t.Skip("dev/cloudy-netease-multi absent")
-	}
-	p, err := Load(dir, t.TempDir(), Host{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(p.Close)
+	p := devNetEase(t)
 	m := p.Ext().MultiTogether
 	if m == nil {
 		t.Fatal("dev NetEase plugin missing MultiTogether extension")

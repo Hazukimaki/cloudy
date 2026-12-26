@@ -376,12 +376,26 @@ func TestTogetherMultiPanelInteractions(t *testing.T) {
 // In development builds, CLOUDY_DEV_NETEASE_PLUGIN loads the unsigned local
 // NetEase plugin ahead of the bundled copy and exposes MultiTogether.
 func TestDiscoverDevNetEasePlugin(t *testing.T) {
-	devDir, err := filepath.Abs(filepath.Join("..", "..", "dev", "cloudy-netease-multi"))
-	if err != nil {
-		t.Fatal(err)
+	var devDir string
+	for _, cand := range []string{
+		os.Getenv("CLOUDY_DEV_NETEASE_PLUGIN"),
+		filepath.Join("..", "..", "..", "cloudy-netease", "dist", "plugin"),
+		filepath.Join("..", "..", "dev", "cloudy-netease-multi"),
+	} {
+		if cand == "" {
+			continue
+		}
+		abs, err := filepath.Abs(cand)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(abs, "plugin.json")); err == nil {
+			devDir = abs
+			break
+		}
 	}
-	if _, err := os.Stat(filepath.Join(devDir, "plugin.json")); err != nil {
-		t.Skip("dev/cloudy-netease-multi absent")
+	if devDir == "" {
+		t.Skip("local multi-together NetEase plugin absent (build ../cloudy-netease or set CLOUDY_DEV_NETEASE_PLUGIN)")
 	}
 	t.Setenv("CLOUDY_DEV_NETEASE_PLUGIN", devDir)
 
