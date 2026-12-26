@@ -741,6 +741,25 @@ type RoomTotals struct {
 	AllSeconds int64 `json:"allSeconds"`
 }
 
+// MultiChat is optional: earlier room sources have no message history.
+type MultiChat interface {
+	MsgHistory(ctx context.Context, room, cursor, viewer string) (MultiChatPage, error)
+}
+
+// MultiChatMessage identifies one room event by sender and millisecond timestamp.
+type MultiChatMessage struct {
+	UID  string `json:"uid"`
+	Time int64  `json:"time"`
+	Type int    `json:"type"` // 0 text, 1 interaction, 2 recommendation, 3 notice
+	Text string `json:"text"`
+}
+
+type MultiChatPage struct {
+	Messages []MultiChatMessage `json:"messages"`
+	More     bool               `json:"more"`
+	Cursor   string             `json:"cursor"`
+}
+
 // MultiTogether lets the listener join or host a multi-person listening
 // room driven by the room's clock and shared song queue.
 type MultiTogether interface {

@@ -37,6 +37,7 @@ type togetherState struct {
 	sent  chan togetherReport // what the listener did here, to tell the room
 
 	// Multi-person room playback & queue snapshot.
+	chat         roomChat
 	mcur         music.MultiRoomSong
 	mqueue       []music.MultiRoomSong
 	mshared      []music.MultiRoomSong // room entries in the player's queue, excluding the current song
@@ -171,6 +172,7 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 func (a *app) togetherStop() {
 	t := &a.together
 	t.sent, t.invite = nil, nil
+	t.chat = roomChat{}
 	t.mpending, t.mresolving, t.mversion = nil, false, 0
 	if t.stop != nil {
 		close(t.stop)
@@ -1039,6 +1041,12 @@ func (a *app) openTogether(tr *music.Track) {
 		return
 	}
 	t.open, t.song, t.pasting, t.link = true, tr, false, ""
+	if t.in && t.multi {
+		if t.chat.tab == 1 {
+			t.chat.unread = 0
+		}
+		a.roomHistory(false)
+	}
 	t.clip = ""
 	if !t.in {
 		if d, err := mygo.Clipboard.ReadFormat(transfer.Text); err == nil {

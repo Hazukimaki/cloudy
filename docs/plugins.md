@@ -423,8 +423,16 @@ mean:
 | | `join` | `room`, `inviter` | `MultiRoomState` |
 | | `invite` | `room`, `users` | `null` |
 | | `heartbeat` | `room` | `MultiRoomBeat` |
+| | `msgHistory` (optional) | `room`, `cursor` (empty for latest), `viewer` (signed-in user ID) | `MultiChatPage` |
 | | `operate` | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REDHEART`, `REMOVE`) | `MultiSongOpResult` |
 | | `leave` | `room` | `null` |
+
+`multiTogether.msgHistory` returns `{ messages, more, cursor }`. Only return
+records from this room visible to `viewer`. Each message has `uid` (string),
+`time` (Unix milliseconds), `type` (0 text, 1 interaction, 2 recommendation,
+3 notice) and `text` (plain text). Return oldest first, unique by `(uid,time)`.
+When `more` is true, `cursor` requests the next older page. This is read-only;
+only the room supplies activity, including hearts.
 
 `multiTogether.operate` with `type: "REDHEART"` reports that the listener
 has just saved the song playing in the room to their personal likes. Unlike

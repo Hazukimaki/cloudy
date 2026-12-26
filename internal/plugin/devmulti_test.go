@@ -165,6 +165,25 @@ func TestDevNetEaseMultiOperateAnswered(t *testing.T) {
 	}
 }
 
+// Only room history visible to the signed-in viewer crosses the plugin boundary.
+func TestDevNetEaseMultiChat(t *testing.T) {
+	answerOffline(t, netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"interfacepc.music.163.com/eapi/listen/together/multi/match/msg/history": `{"code":200,"data":{"records":[
+		{"sendUid":"7","sendTime":5,"msgType":2,"resourceInfo":{"title":"Rain","artistName":["Lin"]}},
+		{"sendUid":8,"sendTime":3,"msgType":1,"onlyCanSeeUserIds":[12345],"imChatRoomMsgBody":"{\"text\":\"heart\"}"},
+		{"sendUid":8,"sendTime":3,"msgType":1},
+		{"sendUid":8,"sendTime":1,"onlyCanSeeUserIds":[12346]},
+		{"sendUid":8,"sendTime":2,"roomId":"other"}],"page":{"more":true,"cursor":"older"}}}`,
+	})
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	page, err := p.Ext().MultiTogether.(music.MultiChat).MsgHistory(t.Context(), "room-1", "", "12345")
+	if err != nil || !page.More || page.Cursor != "older" || len(page.Messages) != 2 || page.Messages[0].Text != "heart" || page.Messages[0].UID != "8" || page.Messages[1].Type != 2 || !strings.Contains(page.Messages[1].Text, "Rain") {
+		t.Fatalf("history: %+v, %v", page, err)
+	}
+}
+
 // REMOVE requires a request ID and accepts bare success replies, never an explicit rejection.
 func TestDevNetEaseMultiRemove(t *testing.T) {
 	checkMultiAcknowledgement(t, music.MultiOpRemove, true)

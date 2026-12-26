@@ -544,6 +544,7 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	t.songs = 1
 	t.stop = make(chan struct{})
 	go a.togetherMultiLoop(t.gen, t.ms, t.stop)
+	a.roomHistory(false)
 	if follow != nil {
 		a.togetherMultiFollow(t.gen, follow, true)
 	}
@@ -585,6 +586,9 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 		}
 		a.togetherLeft(end)
 		return
+	}
+	if err == nil {
+		a.roomHistory(false)
 	}
 	changed := t.unstable != slow || (ok && !sameMultiRoom(t.mroom, room))
 	t.unstable = slow
