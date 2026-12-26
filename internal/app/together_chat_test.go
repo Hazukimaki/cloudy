@@ -93,37 +93,70 @@ func TestTogetherChatHistory(t *testing.T) {
 // New activity follows the bottom, but must not pull the listener away from earlier messages.
 func TestTogetherChatScroll(t *testing.T) {
 	a, _, req := chatRoom(t)
-	a.together.chat.tab = 1
+	a.together.asked = true
 	push := func(i int) {
 		a.roomHistoryAnswered(req, music.MultiChatPage{Messages: []music.MultiChatMessage{{UID: "2", Time: int64(i), Text: fmt.Sprintf("消息 %d", i)}}}, nil)
 	}
-	for i := range 24 {
+	for i := 1; i <= 30; i++ {
 		push(i)
 	}
 	tt := ui.NewTester(a.view, 1100, 620)
 	settle := func() { a.redraw(); tt.Frame(); tt.Advance(time.Second); tt.Frame() }
 	settle()
-	last, ok := tt.Find("消息 23")
-	if !ok || last.Y > 550 || last.Y < 360 {
-		t.Fatal("not at latest message", last)
+	if err := tt.Click("聊聊 29"); err != nil {
+		t.Fatal(err)
 	}
-	push(24)
 	settle()
-	latest, ok := tt.Find("消息 24")
-	if !ok || latest.Y != last.Y {
-		t.Fatal("tail moved", last, latest)
+	visible := func(i int) float32 {
+		t.Helper()
+		row, ok := tt.Find(fmt.Sprintf("消息 %d", i))
+		view, found := tt.Find("房间消息")
+		if !ok || !found || row.Y < view.Y || row.Y+row.H > view.Y+view.H+1 {
+			t.Fatalf("message %d outside viewport: %+v in %+v", i, row, view)
+		}
+		return row.Y
 	}
-	tt.Scroll(ui.Point{X: 550, Y: 350}, 0, -200)
+	visible(30)
+	removeFrames(t, tt, "chat-full")
+	push(31)
 	settle()
-	before, _ := tt.Find("消息 24")
-	if before.Y <= latest.Y {
-		t.Fatal("not scrolled", before, latest)
-	}
-	push(25)
+	visible(31)
+	point := ui.Point{X: 550, Y: 350}
+	tt.Scroll(point, 0, -200)
 	settle()
-	after, _ := tt.Find("消息 24")
-	if before.Y != after.Y || a.together.chat.unread != 0 {
+	a.together.open = false
+	settle()
+	a.openTogether(nil)
+	settle()
+	visible(31)
+	tt.Scroll(point, 0, -200)
+	settle()
+	before := visible(26)
+	push(32)
+	settle()
+	if after := visible(26); before != after || a.together.chat.unread != 0 {
 		t.Fatal("reading position lost", before, after)
+	}
+	tt.Scroll(point, 0, 5000)
+	settle()
+	visible(32)
+	push(33)
+	settle()
+	visible(33)
+	a.together.chat.cursor = "older"
+	settle()
+	tt.Scroll(point, 0, -5000)
+	settle()
+	before = visible(2)
+	req.cursor = "older"
+	page := music.MultiChatPage{More: true, Cursor: "earliest"}
+	for i := range 15 {
+		page.Messages = append(page.Messages, music.MultiChatMessage{UID: fmt.Sprint(i + 10), Time: 0, Text: "历史"})
+	}
+	a.roomHistoryAnswered(req, page, nil)
+	settle()
+	if after := visible(2); before != after {
+		t.Fatal("prepend moved reader", before, after)
 	}
 }
 
@@ -152,6 +185,16 @@ func TestTogetherChatTabs(t *testing.T) {
 		t.Fatal("unread not cleared")
 	}
 	removeFrames(t, tt, "chat")
+	// Entering chat starts a latest-page read despite the background cooldown.
+	select {
+	case args := <-api.asked:
+		if args != [3]string{"r", "", "1"} {
+			t.Fatal(args)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no refresh on entering chat")
+	}
+	a.roomHistoryAnswered(req, page, nil)
 	if err := tt.Click("加载更早消息"); err != nil {
 		t.Fatal(err)
 	}

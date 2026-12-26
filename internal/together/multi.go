@@ -272,21 +272,22 @@ func (s *MultiSession) MsgHistory(ctx context.Context, room, cursor string) (mus
 // RedHeart is a best-effort activity, not a playback command. Recheck the
 // entry after any heartbeat or switch ahead of us. Neither a refusal nor a
 // late snapshot should change playback, polling backoff or the personal save.
-func (s *MultiSession) RedHeart(ctx context.Context, stop <-chan struct{}, room, song, biz string) {
+func (s *MultiSession) RedHeart(ctx context.Context, stop <-chan struct{}, room, song, biz string) bool {
 	s.op.Lock()
 	defer s.op.Unlock()
 	s.mu.Lock()
 	current := room != "" && room == s.room.ID && song == s.playSong && biz != "" && biz == s.playBizID
 	s.mu.Unlock()
 	if !current || ctx.Err() != nil {
-		return
+		return false
 	}
 	select {
 	case <-stop:
-		return
+		return false
 	default:
 	}
-	_, _ = s.api.Operate(ctx, room, music.MultiSongOp{Type: music.MultiOpRedHeart, Song: song, BizID: biz})
+	res, err := s.api.Operate(ctx, room, music.MultiSongOp{Type: music.MultiOpRedHeart, Song: song, BizID: biz})
+	return err == nil && res.OK
 }
 
 // Operate performs a song operation in the current room.

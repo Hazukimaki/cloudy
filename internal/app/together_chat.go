@@ -18,7 +18,8 @@ type roomChat struct {
 	loaded, unsupported, busy, olderFailed bool
 	wantOlder                              bool // a click while the latest page is in flight
 	cursor                                 string
-	next                                   time.Time
+	last, next, urgent                     time.Time
+	timer                                  *time.Timer
 }
 
 type roomHistoryRequest struct {
@@ -27,7 +28,71 @@ type roomHistoryRequest struct {
 	stop                 <-chan struct{}
 }
 
-// A heartbeat starts a separate read, never a wait on the playback loop.
+// History has its own clock. A slow heartbeat must not skip a whole chat poll.
+func (c *roomChat) due(now time.Time, visible bool) time.Time {
+	gap := 6 * time.Second
+	if visible {
+		gap = 3 * time.Second
+	}
+	at := c.last.Add(gap)
+	if c.failures > 0 {
+		at = now.Add((5 * time.Second) << c.failures)
+	}
+	if !c.urgent.IsZero() && c.urgent.Before(at) {
+		at = c.urgent
+	}
+	return at
+}
+
+func (a *app) scheduleRoomHistory(at time.Time) {
+	t := &a.together
+	c := &t.chat
+	c.next = at
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	if a.win == nil || c.unsupported || t.stop == nil || c.busy {
+		return
+	}
+	stop, gen, account := t.stop, t.gen, a.accountGen
+	c.timer = time.AfterFunc(time.Until(at), func() {
+		a.onMain(func() {
+			if t.stop == stop && t.gen == gen && a.accountGen == account && c.next == at {
+				a.roomHistory(false)
+			}
+		})
+	})
+}
+
+// Opening the panel bypasses background cooldown and error backoff, but not
+// a request already in flight or another click within half a second.
+func (a *app) refreshRoomHistory(now time.Time) {
+	c := &a.together.chat
+	if c.busy || c.unsupported {
+		return
+	}
+	if at := c.last.Add(500 * time.Millisecond); now.Before(at) {
+		a.scheduleRoomHistory(at)
+		return
+	}
+	a.roomHistory(false)
+}
+
+// Allow the server to publish an action before reading it. Coalesce bursts,
+// including an action completed during an older, still pending history read.
+func (a *app) roomActivity(now time.Time) {
+	c := &a.together.chat
+	if c.unsupported || !c.urgent.IsZero() {
+		return
+	}
+	c.urgent = now.Add(500 * time.Millisecond)
+	if !c.busy && (c.next.IsZero() || c.urgent.Before(c.next)) {
+		a.scheduleRoomHistory(c.urgent)
+	}
+}
+
+// Reads never wait on the playback loop.
 func (a *app) roomHistory(older bool) {
 	t := &a.together
 	c := &t.chat
@@ -44,9 +109,15 @@ func (a *app) roomHistory(older bool) {
 			return
 		}
 		req.cursor = c.cursor
-	} else if time.Now().Before(c.next) {
-		return
+	} else {
+		c.last = time.Now()
+		c.urgent = time.Time{}
 	}
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.next = time.Time{}
 	c.busy = true
 	ms := t.ms
 	go func() {
@@ -89,8 +160,8 @@ func (a *app) roomHistoryAnswered(req roomHistoryRequest, page music.MultiChatPa
 		} else {
 			c.failures = 0
 		}
-		c.next = time.Now().Add((5 * time.Second) << c.failures)
 	}
+	a.scheduleRoomHistory(c.due(time.Now(), t.open && c.tab == 1))
 	if err != nil {
 		return older || (!c.loaded && c.failures == 1)
 	}

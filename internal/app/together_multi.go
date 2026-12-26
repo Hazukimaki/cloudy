@@ -312,6 +312,7 @@ func (a *app) togetherMultiPlayEntry(entry music.MultiRoomSong) bool {
 				a.say("together", msg)
 				return
 			}
+			a.roomActivity(time.Now())
 			if msg != "" {
 				a.say("together", msg)
 			} else {
@@ -587,9 +588,6 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 		a.togetherLeft(end)
 		return
 	}
-	if err == nil {
-		a.roomHistory(false)
-	}
 	changed := t.unstable != slow || (ok && !sameMultiRoom(t.mroom, room))
 	t.unstable = slow
 	if ok {
@@ -825,7 +823,13 @@ func (a *app) reportRoomHeart(id music.Ref, target roomHeart) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		ms.RedHeart(ctx, stop, target.room, id.ID, target.biz)
+		if ms.RedHeart(ctx, stop, target.room, id.ID, target.biz) {
+			a.onMain(func() {
+				if t.stop == stop && t.gen == target.gen && a.accountGen == target.accountGen && t.in && t.multi {
+					a.roomActivity(time.Now())
+				}
+			})
+		}
 	}()
 }
 
@@ -882,6 +886,7 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 				return
 			}
 			a.togetherMultiMarkDone(op)
+			a.roomActivity(time.Now())
 			if msg != "" {
 				a.say("together", msg)
 			} else if okMsg != "" {

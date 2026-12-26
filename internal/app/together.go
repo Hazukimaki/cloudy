@@ -172,6 +172,9 @@ func (a *app) togetherSignedIn(prof *music.Account) {
 func (a *app) togetherStop() {
 	t := &a.together
 	t.sent, t.invite = nil, nil
+	if t.chat.timer != nil {
+		t.chat.timer.Stop()
+	}
 	t.chat = roomChat{}
 	t.mpending, t.mresolving, t.mversion = nil, false, 0
 	if t.stop != nil {
@@ -1045,7 +1048,7 @@ func (a *app) openTogether(tr *music.Track) {
 		if t.chat.tab == 1 {
 			t.chat.unread = 0
 		}
-		a.roomHistory(false)
+		a.refreshRoomHistory(time.Now())
 	}
 	t.clip = ""
 	if !t.in {
