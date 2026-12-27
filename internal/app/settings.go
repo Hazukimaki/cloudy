@@ -389,7 +389,7 @@ type settings struct {
 	// once the listener has downloaded the model.
 	Captions bool `json:"captions"`
 	// CacheMB is how many megabytes the songs kept on disk may take; 0
-	// keeps none.
+	// keeps none, and cacheUnlimited keeps any amount.
 	CacheMB int `json:"cacheMB"`
 	// DownloadFolder is where the songs they download are kept; empty for
 	// the Cloudy Downloads folder among their music.
@@ -398,7 +398,8 @@ type settings struct {
 	// their own; empty for the app's cache directory.
 	CacheFolder string `json:"cacheFolder,omitempty"`
 	// OtherCacheMB is how many megabytes the pictures kept on disk may
-	// take, the covers and avatars (art_disk.go), apart from the songs'.
+	// take, the covers and avatars (art_disk.go), apart from the songs'; 0
+	// keeps none, and cacheUnlimited keeps any amount.
 	OtherCacheMB int `json:"otherCacheMB"`
 	// SideOrder is the order of the sidebar's entries and groups, by
 	// sideItem id; SideHidden those it does not show, and SideFolded the
@@ -808,6 +809,16 @@ var qualityLevels = []struct{ level, label string }{
 	{"jymaster", "超清母带"},
 }
 
+// cacheUnlimited is the limit, in megabytes, of a cache that has none.
+const cacheUnlimited = -1
+
+// cacheMost and otherCacheMost are the largest limits there are to choose, in
+// megabytes, short of none.
+const (
+	cacheMost      = 51200
+	otherCacheMost = 5120
+)
+
 // cacheLimits are the sizes the song cache may take, in megabytes.
 var cacheLimits = []struct {
 	mb    int
@@ -818,6 +829,9 @@ var cacheLimits = []struct {
 	{2048, "2 GB"},
 	{5120, "5 GB"},
 	{10240, "10 GB"},
+	{20480, "20 GB"},
+	{cacheMost, "50 GB"},
+	{cacheUnlimited, "无限"},
 }
 
 // savedMap is what the app keeps of songs or artists in its files. The
