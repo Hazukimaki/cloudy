@@ -787,14 +787,21 @@ func edgeShown(el ui.Element, under func() bool) ui.Element {
 // TopVeil, over a page with a cover behind the strip (PR #40, mengzi0771).
 const topVeilIdle = 0.5
 
+// topVeilBlurRadius is the Gaussian radius, in DIPs, of the progressive
+// backdrop blur along the top strip when TopVeil uses blur mode.
+const topVeilBlurRadius = 14
+
 // topShade is how much of the scroll edge over the page shows: all of it once
 // content is under the bar; at rest, with TopVeil, a veil of it over a page
 // whose cover's colors are behind the strip, where the window's own buttons
 // would read against them otherwise (#35); none over a page of the plain
-// color.
+// color. Blur mode shows at full opacity over cover or image backdrops so its
+// progressive mask feathers the blur without double-image ghosting.
 func (a *app) topShade() float32 {
 	switch {
 	case a.underTop():
+		return 1
+	case a.settings.topVeilBlurs() && (a.pageArt() != "" || a.pageImageOn()):
 		return 1
 	case a.settings.TopVeil && a.pageArt() != "":
 		return topVeilIdle
@@ -813,6 +820,8 @@ func (a *app) pageTop() {
 	along := s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0))
 	by(func() int {
 		switch {
+		case a.settings.topVeilBlurs():
+			return 3
 		case a.settings.mainGlass() && !a.settings.TopVeil:
 			// The fade lays the page's plain color over what scrolls under the
 			// top, which over the cover's colors shows as a pale band: none,
@@ -823,13 +832,21 @@ func (a *app) pageTop() {
 		}
 		return 2
 	}, func(kind int) {
-		if kind > 0 {
+		switch kind {
+		case 1, 2:
 			hard, h := kind == 2, top
 			if !hard {
 				h += 24
 			}
 			ui.Box().PassThrough(true).Style(along, s.Height(h), ui.LiveOpacity(eased(a.topShade, edgeAnim))).
 				MaterialFunc(now(func() ui.Material { return glass.ScrollEdge{Hard: hard, Background: a.pal.bg} }))
+		case 3:
+			h := top + 24
+			ui.Box().PassThrough(true).Style(along, s.Height(h), ui.LiveOpacity(eased(a.topShade, edgeAnim))).
+				Material(glass.Blur{
+					Radius: topVeilBlurRadius,
+					Mask:   &ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 180, Start: 0.35, End: 1},
+				})
 		}
 		ui.Box().Style(along, s.Height(top)).DragWindow()
 	})
