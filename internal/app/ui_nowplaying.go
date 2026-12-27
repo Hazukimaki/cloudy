@@ -1746,6 +1746,10 @@ func (a *app) queuePane() {
 		text: white, head: white.Alpha(0.5), artist: white.Alpha(0.55), time: white.Alpha(0.4),
 		on: white.Alpha(0.12), hover: white.Alpha(0.08), pill: white.Alpha(0.1), dark: a.nowPlaying,
 	}, 58, 42)
+	when(func() bool {
+		c := &a.together.chat
+		return a.inMultiTogether() && !c.unsupported && (c.loaded || a.roomChatWritable())
+	}, a.playerRoomChat)
 }
 
 // npLineRest is how large Now Playing's lines are drawn beside the line

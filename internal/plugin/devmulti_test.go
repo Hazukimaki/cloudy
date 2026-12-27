@@ -188,6 +188,46 @@ func TestDevNetEaseMultiChat(t *testing.T) {
 	}
 }
 
+// Sending to a multi-person room uses its IM address and surfaces service rejections to the composer.
+func TestDevNetEaseMultiChatSend(t *testing.T) {
+	const endpoint = "interfacepc.music.163.com/eapi/middle/im/chatroom/send"
+	answers := netAnswers{
+		"music.163.com/api/nuser/account/get":                                   `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"interfacepc.music.163.com/eapi/listen/together/multi/match/status/get": `{"code":200,"data":{"multiLtRoomSnapshot":{"roomId":"r","multiRoomInfoDTO":{"chatRoomId":9007199254740993}}}}`,
+		endpoint: `{"code":200}`,
+	}
+	answerOffline(t, answers)
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	multi := p.Ext().MultiTogether
+	state, err := multi.Status(t.Context())
+	if err != nil || state.Room == nil {
+		t.Fatalf("missing room: %+v %v", state.Room, err)
+	}
+	// A sibling checkout may still provide only msgHistory. It must not
+	// advertise a writable address or accept a send.
+	if state.Room.ChatID == "" {
+		err := multi.(music.MultiChatSender).MsgSend(t.Context(), state.Room.ID, "88", "test", "12345")
+		if !errors.Is(err, music.ErrUnsupported) {
+			t.Fatalf("source implements sending but lost the chat address: %v", err)
+		}
+		return
+	}
+	if state.Room.ChatID != "9007199254740993" {
+		t.Fatalf("chat address lost precision: %q", state.Room.ChatID)
+	}
+	send := func() error {
+		return multi.(music.MultiChatSender).MsgSend(t.Context(), state.Room.ID, state.Room.ChatID, "好听 🎵", "12345")
+	}
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	answers[endpoint] = `{"code":250}`
+	if err := send(); !errors.Is(err, music.ErrSendRejected) {
+		t.Fatalf("rejection: %v", err)
+	}
+}
+
 // REMOVE requires a request ID and accepts bare success replies, never an explicit rejection.
 func TestDevNetEaseMultiRemove(t *testing.T) {
 	checkMultiAcknowledgement(t, music.MultiOpRemove, true)

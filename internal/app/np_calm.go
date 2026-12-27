@@ -57,7 +57,10 @@ func (a *app) npCalmness(root ui.Element) func() float32 {
 			}
 		}
 		st.at = p
-		calm := a.settings.NpCalm && !a.npBusy() && a.pl.Current() != nil && a.npPane != paneWall
+		// The calm overlay eats the first press. Keep the send button
+		// reachable while the listener types without moving the pointer.
+		typing := a.roomChatInPlayer() && c.FocusTakesText()
+		calm := a.settings.NpCalm && !a.npBusy() && !typing && a.pl.Current() != nil && a.npPane != paneWall
 		if left := wait - c.Now().Sub(st.moved); calm && left > 0 {
 			calm = false
 			if a.npPointer {

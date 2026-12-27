@@ -541,7 +541,7 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 }
 
 func sameMultiRoom(a, b together.MultiRoom) bool {
-	if a.ID != b.ID || a.Creator != b.Creator || a.OnlineCount != b.OnlineCount || a.StatusText != b.StatusText ||
+	if a.ID != b.ID || a.ChatID != b.ChatID || a.Creator != b.Creator || a.OnlineCount != b.OnlineCount || a.StatusText != b.StatusText ||
 		a.Permission != b.Permission || len(a.Members) != len(b.Members) || len(a.Requesters) != len(b.Requesters) ||
 		!a.NextAddAt.Equal(b.NextAddAt) {
 		return false

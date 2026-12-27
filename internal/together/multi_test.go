@@ -60,6 +60,80 @@ func (f *fakeMultiAPI) Leave(_ context.Context, room string) error {
 	return nil
 }
 
+type multiChatWriter struct {
+	*fakeMultiAPI
+	writes chan [4]string
+	finish chan struct{}
+}
+
+func (s *multiChatWriter) MsgSend(ctx context.Context, room, chatID, text, viewer string) error {
+	s.writes <- [4]string{room, chatID, text, viewer}
+	select {
+	case <-s.finish:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A slow chat write can't stall playback, move to a replacement chat, or report success after leaving.
+func TestMultiSessionChatSend(t *testing.T) {
+	api := &multiChatWriter{
+		fakeMultiAPI: &fakeMultiAPI{
+			state: music.MultiRoomState{Room: &music.MultiRoom{ID: "r", ChatID: "12"}},
+			beat:  music.MultiRoomBeat{ChatID: "34"},
+		},
+		writes: make(chan [4]string, 2), finish: make(chan struct{}),
+	}
+	s := NewMulti(api, "me", time.Now)
+	if r, _, ok, err := s.Restore(); !ok || err != nil || r.ChatID != "12" {
+		t.Fatal(r, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancel()
+	if !errors.Is(s.MsgSend(ctx, "r", "12", "cancelled"), context.Canceled) {
+		t.Fatal("sent a cancelled write")
+	}
+	result := make(chan error, 1)
+	go func() { result <- s.MsgSend(t.Context(), "r", "12", "hi") }()
+	select {
+	case got := <-api.writes:
+		if got != [4]string{"r", "12", "hi", "me"} {
+			t.Fatalf("wrong address %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("send not started")
+	}
+	poll := make(chan error, 1)
+	go func() { _, err := s.Poll(); poll <- err }()
+	select {
+	case err := <-poll:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("send blocked the heartbeat")
+	}
+	s.Forget()
+	close(api.finish)
+	if !errors.Is(<-result, ErrEnded) {
+		t.Fatal("accepted late reply")
+	}
+	if _, _, ok, err := s.Restore(); !ok || err != nil {
+		t.Fatal("restore", err)
+	}
+	if _, err := s.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.Room(); r.ChatID != "34" {
+		t.Fatal("lost chat address from heartbeat", r)
+	}
+	if !errors.Is(s.MsgSend(t.Context(), "r", "12", "stale"), ErrEnded) || len(api.writes) != 0 {
+		t.Fatal("sent to an outdated chat")
+	}
+}
+
 // A delayed heart must not follow the same song into a different request or outlive a stopped room.
 func TestMultiSessionRedHeart(t *testing.T) {
 	cur := music.MultiRoomSong{Song: "300", BizID: "new"}

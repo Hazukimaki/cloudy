@@ -265,6 +265,9 @@ func (a *app) togetherStop() {
 	if t.chat.timer != nil {
 		t.chat.timer.Stop()
 	}
+	if t.chat.sending != nil {
+		t.chat.sending()
+	}
 	t.chat = roomChat{}
 	t.mpending, t.mresolving, t.mrestoring, t.mversion = nil, false, false, 0
 	if t.stop != nil {
