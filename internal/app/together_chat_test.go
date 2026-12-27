@@ -56,10 +56,15 @@ func TestTogetherChatHistory(t *testing.T) {
 	if !a.roomHistoryAnswered(req, page, nil) || c.unread != 0 || a.roomHistoryAnswered(req, page, nil) {
 		t.Fatal("baseline or duplicate caused an extra redraw")
 	}
-	page.Messages = append(page.Messages, music.MultiChatMessage{UID: "1", Time: 3, Text: "third"})
+	// Own messages do not raise the unread badge; messages from others do.
+	page.Messages = append(page.Messages, music.MultiChatMessage{UID: "1", Time: 3, Text: "mine"})
 	page.Cursor = "moved"
 	r.open = false
 	c.tab = 1
+	if !a.roomHistoryAnswered(req, page, nil) || c.unread != 0 || c.cursor != "old" {
+		t.Fatal("own message counted as unread or cursor changed", c)
+	}
+	page.Messages = append(page.Messages, music.MultiChatMessage{UID: "2", Time: 4, Text: "theirs"})
 	if !a.roomHistoryAnswered(req, page, nil) || c.unread != 1 || c.cursor != "old" {
 		t.Fatal("unread or older cursor", c)
 	}
@@ -67,7 +72,7 @@ func TestTogetherChatHistory(t *testing.T) {
 	older.cursor = "old"
 	page.Messages = append(page.Messages, music.MultiChatMessage{UID: "2", Time: 1, Text: "first"})
 	a.roomHistoryAnswered(older, page, nil)
-	if len(c.messages) != 3 || c.messages[0].Time != 1 || c.unread != 1 || c.cursor != "moved" {
+	if len(c.messages) != 4 || c.messages[0].Time != 1 || c.unread != 1 || c.cursor != "moved" {
 		t.Fatal("merge", c)
 	}
 	a.roomHistoryAnswered(req, page, errors.New("offline"))
@@ -168,6 +173,7 @@ func TestTogetherChatTabs(t *testing.T) {
 		{UID: "0", Time: 1700000000000, Type: 3, Text: "晚风加入了房间"},
 		{UID: "2", Time: 1700000001000, Text: "这首歌好适合晚上听。等下那一段吉他也很好听，戴上耳机试试！"},
 		{UID: "1", Time: 1700000002000, Type: 2, Text: "推荐了歌曲 夜航 - 星河"},
+		{UID: "99", Name: "已离房好友", Time: 1700000002500, Type: 1, Text: "红心了歌曲 夜航"},
 	}}
 	a.roomHistoryAnswered(req, page, nil)
 	page.Messages = append(page.Messages, music.MultiChatMessage{UID: "2", Time: 1700000003000, Type: 1, Text: "红心了这首歌"})
@@ -183,6 +189,9 @@ func TestTogetherChatTabs(t *testing.T) {
 	tt.Frame()
 	if c.unread != 0 || c.tab != 1 {
 		t.Fatal("unread not cleared")
+	}
+	if _, ok := tt.Find("已离房好友"); !ok {
+		t.Fatal("departed sender name from history was not shown")
 	}
 	removeFrames(t, tt, "chat")
 	// Entering chat starts a latest-page read despite the background cooldown.

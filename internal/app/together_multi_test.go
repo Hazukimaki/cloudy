@@ -469,12 +469,12 @@ func TestTogetherMultiCreateClearsOtherTracks(t *testing.T) {
 		}
 	}
 	// A windowless app drops posts; deliver the result on this test's main thread.
-	a.togetherMultiCreated(0, tr2, "", together.MultiRoom{}, nil, context.DeadlineExceeded)
+	a.togetherMultiCreated(0, tr2, "", together.MultiRoom{}, nil, context.DeadlineExceeded, false)
 	checkOriginal()
 	if a.together.busy != "" || a.inTogether() {
 		t.Fatal("failed creation left the room active or busy")
 	}
-	a.togetherMultiCreated(0, tr2, "friend", together.MultiRoom{ID: "r"}, &together.MultiFollow{Play: music.MultiRoomSong{Song: "2"}}, nil)
+	a.togetherMultiCreated(0, tr2, "friend", together.MultiRoom{ID: "r"}, &together.MultiFollow{Play: music.MultiRoomSong{Song: "2"}}, nil, false)
 	defer a.togetherStop()
 	if q := a.pl.Queue(); len(q) != 1 || q[0].ID != "2" || a.pl.Current().ID != "2" {
 		t.Fatalf("confirmed room queue = %v", q)

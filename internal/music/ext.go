@@ -748,10 +748,12 @@ type MultiChat interface {
 
 // MultiChatMessage identifies one room event by sender and millisecond timestamp.
 type MultiChatMessage struct {
-	UID  string `json:"uid"`
-	Time int64  `json:"time"`
-	Type int    `json:"type"` // 0 text, 1 interaction, 2 recommendation, 3 notice
-	Text string `json:"text"`
+	UID      string `json:"uid"`
+	Name     string `json:"name,omitempty"`
+	ImageURL string `json:"imageUrl,omitempty"`
+	Time     int64  `json:"time"`
+	Type     int    `json:"type"` // 0 text, 1 interaction, 2 recommendation, 3 notice
+	Text     string `json:"text"`
 }
 
 type MultiChatPage struct {

@@ -165,7 +165,7 @@ func (a *app) roomHistoryAnswered(req roomHistoryRequest, page music.MultiChatPa
 	if err != nil {
 		return older || (!c.loaded && c.failures == 1)
 	}
-	return c.merge(page, older, t.open && c.tab == 1) || older
+	return c.merge(page, older, t.open && c.tab == 1, req.viewer) || older
 }
 
 type roomMessageKey struct {
@@ -175,7 +175,7 @@ type roomMessageKey struct {
 
 func messageKey(m music.MultiChatMessage) roomMessageKey { return roomMessageKey{m.UID, m.Time} }
 
-func (c *roomChat) merge(page music.MultiChatPage, older, visible bool) bool {
+func (c *roomChat) merge(page music.MultiChatPage, older, visible bool, viewer string) bool {
 	seen := make(map[roomMessageKey]bool, len(c.messages))
 	var newest int64
 	for _, m := range c.messages {
@@ -197,7 +197,7 @@ func (c *roomChat) merge(page music.MultiChatPage, older, visible bool) bool {
 			continue
 		}
 		seen[messageKey(m)] = true
-		if !first && !older && !visible && m.Time >= newest {
+		if !first && !older && !visible && m.UID != viewer && m.Time >= newest {
 			c.unread++
 		}
 		c.messages = append(c.messages, m)

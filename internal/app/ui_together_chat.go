@@ -77,13 +77,19 @@ func (a *app) roomChatView(ink paneInk) {
 					if a.profile != nil && a.profile.ID == m.UID {
 						return a.myImage()
 					}
-					return a.together.musers[m.UID].ImageURL
+					if img := a.together.musers[m.UID].ImageURL; img != "" {
+						return img
+					}
+					return m.ImageURL
 				}), 28, ink.hover)
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text(now(func() string {
 							if name := a.togetherMultiUserName(m.UID); name != "" {
 								return name
+							}
+							if m.Name != "" {
+								return m.Name
 							}
 							return "听众 " + m.UID
 						})).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))

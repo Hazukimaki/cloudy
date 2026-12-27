@@ -384,3 +384,37 @@ func TestTogetherMultiRestoreDropsStaleGenerations(t *testing.T) {
 		t.Fatalf("stale gen join recovery entered room %q", a.together.mroom.ID)
 	}
 }
+
+// Recovering an already-active room on ErrInRoom during creation must not mark
+// an unsent invite as sent or report that a new room was created.
+func TestTogetherMultiCreateErrInRoomRestoresWithoutFalseInvite(t *testing.T) {
+	active := music.MultiRoomState{
+		Room:     &music.MultiRoom{ID: "mr-existing", Creator: "1", OnlineCount: 2},
+		Playback: &music.MultiRoomPlayback{Play: &music.MultiRoomSong{Song: "1", BizID: "b1"}},
+	}
+	api := &restoreStubMultiAPI{state: active}
+	a := newTestApp()
+	ran := make(chan func(), 16)
+	a.testMain = func(fn func()) { ran <- fn }
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	a.together.ms = together.NewMulti(api, "1", time.Now)
+	defer a.togetherStop()
+
+	// Pre-populate ms so ms.Create returns ErrInRoom and falls back to ms.Restore.
+	if _, _, ok, err := a.together.ms.Restore(); !ok || err != nil {
+		t.Fatalf("seed restore: ok=%v err=%v", ok, err)
+	}
+	tr := privateSong("2", "新歌")
+	a.togetherMultiCreate(&tr, "friend-9")
+	drainNextMain(t, ran)
+
+	if !a.together.in || !a.together.multi || a.together.mroom.ID != "mr-existing" {
+		t.Fatalf("expected existing room recovery, got in=%v multi=%v room=%q", a.together.in, a.together.multi, a.together.mroom.ID)
+	}
+	if a.together.invited["friend-9"] {
+		t.Fatal("restored room falsely marked friend-9 as invited")
+	}
+	if a.toast != "已恢复当前进行中的多人一起听" {
+		t.Fatalf("toast = %q, want recovery notice", a.toast)
+	}
+}

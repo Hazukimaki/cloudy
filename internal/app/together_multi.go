@@ -265,22 +265,23 @@ func (a *app) togetherMultiCreate(tr *music.Track, invite string) {
 	songID := chosen.ID
 	go func() {
 		room, follow, err := ms.Create(songID, nil, pos, invites)
+		restored := false
 		if errors.Is(err, together.ErrInRoom) {
 			if r, f, ok, rerr := ms.Restore(); rerr == nil && ok {
-				room, follow, err = r, f, nil
+				room, follow, err, restored = r, f, nil, true
 			}
 		}
 		a.post(func() {
 			if account != a.accountGen {
 				return
 			}
-			a.togetherMultiCreated(gen, *chosen, invite, room, follow, err)
+			a.togetherMultiCreated(gen, *chosen, invite, room, follow, err, restored)
 		})
 	}()
 	a.redraw()
 }
 
-func (a *app) togetherMultiCreated(gen int, chosen music.Track, invite string, room together.MultiRoom, follow *together.MultiFollow, err error) {
+func (a *app) togetherMultiCreated(gen int, chosen music.Track, invite string, room together.MultiRoom, follow *together.MultiFollow, err error, restored bool) {
 	t := &a.together
 	if gen != t.gen {
 		return
@@ -295,6 +296,11 @@ func (a *app) togetherMultiCreated(gen int, chosen music.Track, invite string, r
 			msg = music.Reason(err)
 		}
 		a.say("together", msg)
+		return
+	}
+	if restored {
+		a.togetherMultiEnter(room, follow, false)
+		a.say("together", "已恢复当前进行中的多人一起听")
 		return
 	}
 	t.mtracks = map[string]music.Track{chosen.ID: chosen}

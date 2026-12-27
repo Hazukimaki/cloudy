@@ -170,16 +170,20 @@ func TestDevNetEaseMultiChat(t *testing.T) {
 	answerOffline(t, netAnswers{
 		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
 		"interfacepc.music.163.com/eapi/listen/together/multi/match/msg/history": `{"code":200,"data":{"records":[
-		{"sendUid":"7","sendTime":5,"msgType":2,"resourceInfo":{"title":"Rain","artistName":["Lin"]}},
-		{"sendUid":8,"sendTime":3,"msgType":1,"onlyCanSeeUserIds":[12345],"imChatRoomMsgBody":"{\"text\":\"heart\"}"},
+		{"sendUid":"7","sendTime":5,"msgType":2,"nickname":"Lin","avatarUrl":"http://p1.music.126.net/a.jpg","resourceInfo":{"title":"Rain","artistName":["Lin"]}},
+		{"sendUid":8,"sendTime":3,"msgType":1,"interactType":5,"onlyCanSeeUserIds":[12345],"resourceInfo":{"title":"Rain"},"imChatRoomMsgBody":{"mainStateText":"红心了你推荐的歌曲","mainStateUids":[99999]}},
 		{"sendUid":8,"sendTime":3,"msgType":1},
+		{"sendTime":6,"msgType":3,"imChatRoomMsgBody":{"text":"欢迎来到房间"}},
 		{"sendUid":8,"sendTime":1,"onlyCanSeeUserIds":[12346]},
 		{"sendUid":8,"sendTime":2,"roomId":"other"}],"page":{"more":true,"cursor":"older"}}}`,
 	})
 	p := devNetEase(t)
 	devNetEaseSignIn(t, p)
 	page, err := p.Ext().MultiTogether.(music.MultiChat).MsgHistory(t.Context(), "room-1", "", "12345")
-	if err != nil || !page.More || page.Cursor != "older" || len(page.Messages) != 2 || page.Messages[0].Text != "heart" || page.Messages[0].UID != "8" || page.Messages[1].Type != 2 || !strings.Contains(page.Messages[1].Text, "Rain") {
+	if err != nil || !page.More || page.Cursor != "older" || len(page.Messages) != 3 ||
+		page.Messages[0].UID != "8" || page.Messages[0].Text != "红心了歌曲 Rain" ||
+		page.Messages[1].Type != 2 || page.Messages[1].Name != "Lin" || page.Messages[1].ImageURL != "https://p1.music.126.net/a.jpg" || !strings.Contains(page.Messages[1].Text, "Rain") ||
+		page.Messages[2].UID != "0" || page.Messages[2].Type != 3 || page.Messages[2].Text != "欢迎来到房间" {
 		t.Fatalf("history: %+v, %v", page, err)
 	}
 }
