@@ -41,7 +41,7 @@ func share(method string) bool {
 		"subscribeShow", "likeComment", "postComment", "played", "setSetting", "action",
 		"cloudy.membership.importCookie", "cloudy.discover.dislike", "cloudy.discover.saveStyleTags", "cloudy.radio.trash",
 		"cloudy.library.moveTracks", "cloudy.threads.post", "cloudy.threads.delete", "cloudy.threads.like",
-		"cloudy.messages.send", "cloudy.messages.read",
+		"cloudy.messages.send", "cloudy.messages.read", "cloudy.multiTogether.msgSend",
 		"cloudy.together.create", "cloudy.together.accept", "cloudy.together.invite", "cloudy.together.heartbeat",
 		"cloudy.together.send", "cloudy.together.replace", "cloudy.together.end",
 		"cloudy.multiTogether.create", "cloudy.multiTogether.join", "cloudy.multiTogether.invite",
@@ -194,6 +194,9 @@ func (p *Plugin) run(ctx, caller context.Context, f *flight, method string, data
 	write := !share(method)
 	if write {
 		switch {
+		case method == "cloudy.multiTogether.msgSend":
+			// A slow message must not delay the next room heartbeat.
+			slot = p.writes
 		case method == "cloudy.cloud.upload":
 			slot = p.transfers
 		case strings.HasPrefix(method, "cloudy.together."), strings.HasPrefix(method, "cloudy.multiTogether."):

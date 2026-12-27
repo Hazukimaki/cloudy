@@ -39,6 +39,7 @@ type MultiFollow struct {
 // MultiRoom is the multi-person room the listener is currently in.
 type MultiRoom struct {
 	ID            string
+	ChatID        string
 	Creator       string
 	Type          string
 	OnlineCount   int
@@ -269,6 +270,30 @@ func (s *MultiSession) MsgHistory(ctx context.Context, room, cursor string) (mus
 	return page, err
 }
 
+// MsgSend uses the address the listener saw when composing the message.
+// Never retarget a pending write if a heartbeat has changed the chatroom.
+// A message can wait for the service independently of the playback loop.
+func (s *MultiSession) MsgSend(ctx context.Context, room, chatID, text string) error {
+	chat, ok := s.api.(music.MultiChatSender)
+	if !ok || s.me == "" || chatID == "" {
+		return music.ErrUnsupported
+	}
+	s.mu.Lock()
+	gen, current := s.gen, room != "" && s.room.ID == room && s.room.ChatID == chatID
+	s.mu.Unlock()
+	if !current {
+		return ErrEnded
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := chat.MsgSend(ctx, room, chatID, text, s.me)
+	if s.checkGen(gen) != nil {
+		return ErrEnded
+	}
+	return err
+}
+
 // RedHeart is a best-effort activity, not a playback command. Recheck the
 // entry after any heartbeat or switch ahead of us. Neither a refusal nor a
 // late snapshot should change playback, polling backoff or the personal save.
@@ -410,6 +435,9 @@ func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
 		s.resetLocked()
 		return nil, ErrEnded
 	}
+	if beat.ChatID != "" {
+		s.room.ChatID = beat.ChatID
+	}
 	if beat.OnlineSeconds > s.room.OnlineSeconds {
 		s.room.OnlineSeconds = beat.OnlineSeconds
 	}
@@ -494,6 +522,7 @@ func (s *MultiSession) attachLocked(st music.MultiRoomState, now time.Time) {
 		s.room.ID = r.ID
 		s.nextStatus = now.Add(multiStatusEvery)
 	}
+	s.room.ChatID = r.ChatID
 	s.room.Creator = r.Creator
 	s.room.Type = r.Type
 	s.room.OnlineCount = max(r.OnlineCount, len(r.Users))

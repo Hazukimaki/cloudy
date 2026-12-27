@@ -746,6 +746,12 @@ type MultiChat interface {
 	MsgHistory(ctx context.Context, room, cursor, viewer string) (MultiChatPage, error)
 }
 
+// MultiChatSender is optional. A room offers a composer only when its source
+// supplies a ChatID. The viewer is the account that wrote the message.
+type MultiChatSender interface {
+	MsgSend(ctx context.Context, room, chatID, text, viewer string) error
+}
+
 // MultiChatMessage identifies one room event by sender and millisecond timestamp.
 type MultiChatMessage struct {
 	UID      string `json:"uid"`
@@ -815,6 +821,7 @@ type MultiRoomPermission struct {
 
 // MultiRoom describes a multi-person listening room and its members.
 type MultiRoom struct {
+	ChatID      string              `json:"chatId,omitempty"`
 	ID          string              `json:"id"`
 	Creator     string              `json:"creator"`
 	Type        string              `json:"type,omitempty"`
@@ -837,6 +844,7 @@ type MultiRoomState struct {
 
 // MultiRoomBeat is what a multi-person room heartbeat returns.
 type MultiRoomBeat struct {
+	ChatID        string             `json:"chatId,omitempty"`
 	NextMS        int64              `json:"nextMs"`
 	OnlineSeconds int64              `json:"onlineSeconds,omitempty"`
 	NextAddMS     int64              `json:"nextAddMs,omitempty"`

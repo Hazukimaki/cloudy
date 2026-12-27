@@ -92,6 +92,10 @@ func (s multiTogether) MsgHistory(ctx context.Context, room, cursor, viewer stri
 	return result[music.MultiChatPage](ctx, s.Plugin, "cloudy.multiTogether.msgHistory", args{"room": room, "cursor": cursor, "viewer": viewer})
 }
 
+func (s multiTogether) MsgSend(ctx context.Context, room, chatID, text, viewer string) error {
+	return s.callContext(ctx, "cloudy.multiTogether.msgSend", args{"room": room, "chatId": chatID, "text": text, "viewer": viewer}, nil)
+}
+
 func (s multiTogether) Status(ctx context.Context) (music.MultiRoomState, error) {
 	return result[music.MultiRoomState](ctx, s.Plugin, "cloudy.multiTogether.status", args{})
 }

@@ -5,12 +5,17 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
-const roomHistoryLimit = 500
+const (
+	roomHistoryLimit = 500
+	roomMessageLimit = 100
+)
 
 type roomChat struct {
 	messages                               []music.MultiChatMessage
@@ -20,12 +25,96 @@ type roomChat struct {
 	cursor                                 string
 	last, next, urgent                     time.Time
 	timer                                  *time.Timer
+	folded, readOnly                       bool
+	draft                                  string
+	sending                                context.CancelFunc
+	sent                                   int
 }
 
 type roomHistoryRequest struct {
 	gen, account         int
 	room, viewer, cursor string
 	stop                 <-chan struct{}
+}
+
+func (req roomHistoryRequest) current(a *app) bool {
+	t := &a.together
+	return t.in && t.multi && req.stop == t.stop && req.gen == t.gen && req.account == a.accountGen &&
+		req.room == t.mroom.ID && a.profile != nil && req.viewer == a.profile.ID
+}
+
+func (a *app) roomChatInPlayer() bool {
+	return a.inMultiTogether() && a.npShown() && a.npPane == paneQueue
+}
+
+func (a *app) roomChatVisible() bool {
+	t := &a.together
+	if t.open {
+		return t.chat.tab == 1
+	}
+	return a.roomChatInPlayer() && !t.chat.folded
+}
+
+func (a *app) roomChatWritable() bool {
+	t := &a.together
+	return t.in && t.multi && t.ms != nil && a.profile != nil && t.mroom.ChatID != "" &&
+		!t.chat.unsupported && !t.chat.readOnly
+}
+
+func (a *app) roomMessageReady() bool {
+	t := &a.together
+	n := utf8.RuneCountInString(strings.TrimSpace(t.chat.draft))
+	return n > 0 && n <= roomMessageLimit && t.chat.sending == nil && t.busy != "leave" &&
+		a.roomChatWritable() && a.roomChatVisible()
+}
+
+// Keep the draft until a positive reply. Only history adds rows, so a delayed
+// response or an intervening poll cannot create a duplicate message.
+func (a *app) sendRoomMessage() {
+	if !a.roomMessageReady() {
+		return
+	}
+	t := &a.together
+	c := &t.chat
+	req := roomHistoryRequest{t.gen, a.accountGen, t.mroom.ID, a.profile.ID, "", t.stop}
+	ms, chatID, draft := t.ms, t.mroom.ChatID, c.draft
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	c.sending = cancel
+	go func() {
+		defer cancel()
+		err := ms.MsgSend(ctx, req.room, chatID, strings.TrimSpace(draft))
+		a.post(func() {
+			if !req.current(a) {
+				return
+			}
+			c.sending = nil
+			if t.busy == "leave" || chatID != t.mroom.ChatID {
+				return
+			}
+			switch {
+			case err == nil:
+				if c.draft == draft {
+					c.draft = ""
+				}
+				c.sent++
+				a.roomActivity(time.Now())
+			case errors.Is(err, music.ErrUnsupported):
+				c.readOnly = true
+				a.say("together", "当前音源暂不支持发送房间消息")
+			case errors.Is(err, music.ErrRateLimited):
+				a.say("together", "发得太快了，稍后再试")
+			case errors.Is(err, music.ErrSendRejected):
+				a.say("together", "消息未发出，请修改后再试")
+			case errors.Is(err, music.ErrSignIn):
+				a.say("together", "请重新登录后再发消息")
+			case errors.Is(err, music.ErrRoomEnded):
+				a.say("together", "房间已结束")
+			default:
+				a.say("together", "未确认发送结果，请先查看房间消息")
+				a.roomActivity(time.Now())
+			}
+		})
+	}()
 }
 
 // History has its own clock. A slow heartbeat must not skip a whole chat poll.
@@ -125,7 +214,7 @@ func (a *app) roomHistory(older bool) {
 		defer cancel()
 		page, err := ms.MsgHistory(ctx, req.room, req.cursor)
 		a.onMain(func() {
-			if a.roomHistoryAnswered(req, page, err) && t.open {
+			if a.roomHistoryAnswered(req, page, err) && (t.open || a.roomChatInPlayer()) {
 				a.redraw()
 			}
 		})
@@ -135,7 +224,7 @@ func (a *app) roomHistory(older bool) {
 // Return whether anything shown changed. An unchanged poll needs no frame.
 func (a *app) roomHistoryAnswered(req roomHistoryRequest, page music.MultiChatPage, err error) bool {
 	t := &a.together
-	if !t.in || !t.multi || req.stop != t.stop || req.gen != t.gen || req.account != a.accountGen || req.room != t.mroom.ID || a.profile == nil || req.viewer != a.profile.ID {
+	if !req.current(a) {
 		return false
 	}
 	c := &t.chat
@@ -161,11 +250,12 @@ func (a *app) roomHistoryAnswered(req roomHistoryRequest, page music.MultiChatPa
 			c.failures = 0
 		}
 	}
-	a.scheduleRoomHistory(c.due(time.Now(), t.open && c.tab == 1))
+	visible := a.roomChatVisible()
+	a.scheduleRoomHistory(c.due(time.Now(), visible))
 	if err != nil {
 		return older || (!c.loaded && c.failures == 1)
 	}
-	return c.merge(page, older, t.open && c.tab == 1, req.viewer) || older
+	return c.merge(page, older, visible, req.viewer) || older
 }
 
 type roomMessageKey struct {
