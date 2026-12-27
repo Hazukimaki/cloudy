@@ -34,7 +34,7 @@
   - 加固启动、重连、打开面板及重复建房/加房时的多人房间自动恢复，避免误恢复为双人一起听。
 - **房间动态与聊天接收（「聊聊」页签）**：多人一起听面板支持「队列 / 聊聊」切换，独立轮询分页拉取房间文字聊天、点歌/顶歌/点赞/红心动态与系统通知，支持未读角标、贴底跟随与上翻历史不跳动。
 - **长歌单加载优化**：优化大歌单拉取并发与转换开销，改善打开长歌单的加载体验（配合 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease)）。
-- **界面修复与自用发布链路**：修复分析页播放控制按钮与进度时间重叠问题；支持自签名内置网易云插件与自动迁移、Windows 安装包与便携版 ZIP 构建，以及指向当前 Fork 的应用内自动更新与更新公告展示。
+- **界面修复与自用发布链路**：修复分析页播放控制按钮与进度时间重叠问题；支持自签名内置网易云插件与自动迁移、Windows / macOS / Linux 全平台构建（Windows 提供安装版与便携版 ZIP），以及指向当前 Fork 的应用内自动更新与更新公告展示。
 
 ## 界面一览
 
@@ -170,17 +170,53 @@
 
 ## 下载
 
-到本仓库 [Releases](https://github.com/alkali210/cloudy/releases/latest) 下载（已内置自签名 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease) 网易云插件，支持应用内更新）。目前 Fork 发布提供 Windows amd64 构建，macOS / Linux 请自行构建或前往上游 [nya-owo/cloudy Releases](https://github.com/nya-owo/cloudy/releases/latest)。
+到本仓库 [Releases](https://github.com/alkali210/cloudy/releases/latest) 下载（已内置自签名 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease) 网易云插件，支持应用内更新）。`amd64` 是 x64 / Intel，`arm64` 是 ARM64 / Apple 芯片。
 
 | 系统 | 文件 | 说明 |
 |---|---|---|
-| Windows | `Cloudy-<版本>-amd64-windows-setup.exe` | 安装版 |
-| Windows | `Cloudy-<版本>-amd64-windows-portable.zip` | 便携版 |
+| Windows | `Cloudy-<版本>-<架构>-windows-setup.exe` | 安装版 |
+| Windows | `Cloudy-<版本>-<架构>-windows-portable.zip` | 便携版 |
+| macOS 13.0+ | `Cloudy-<版本>-<架构>-macos.dmg` | 实验性 |
+| Linux | `Cloudy-<版本>-<架构>-linux.deb` | 实验性 |
 
 <details>
 <summary><b>Windows</b>：安装时提示「已保护你的电脑」怎么办</summary>
 
 安装包没有代码签名，Windows 可能拦截。点「更多信息」，再选「仍要运行」。
+
+</details>
+
+<details>
+<summary><b>macOS</b>：首次打开提示「已损坏」怎么办</summary>
+
+下载对应架构的 `.dmg` 并拖入「应用程序」。安装包没有经过 Apple 签名和公证，首次打开若提示「已损坏，无法打开」，在终端执行一次：
+
+```bash
+xattr -cr /Applications/Cloudy.app
+```
+
+也可以用一行命令安装最新版，这样装的不会被拦：
+
+```bash
+curl -fsSL https://github.com/alkali210/cloudy/releases/latest/download/install.sh | sh
+```
+
+未签名的 macOS 构建会把登录态保存在用户数据目录的私有文件（`0600`）中，避免自动更新后反复弹出钥匙串密码或丢失登录。
+
+</details>
+
+<details>
+<summary><b>Linux</b>：安装方式与已知限制</summary>
+
+推荐用上面同一行命令安装，装在 `~/.local` 里，不需要 root，之后能在软件里自动更新。需要 GTK 4.14 或更新的版本（Ubuntu 24.04、Debian 13、Fedora 40 起）。Debian / Ubuntu 也可以用 `sudo apt install ./Cloudy-*-linux.deb` 安装 `.deb`，但这样装的版本不能自动更新。声音走 PulseAudio / PipeWire，没有时用 ALSA。登录态存在系统钥匙串，没有钥匙串服务时改存私有文件。
+
+macOS 与 Linux 构建尚未在真机上充分测试，Linux 下以下功能暂不可用或受限：
+
+- Wayland 下窗口位置记不住，全局快捷键要经系统授权，桌面歌词锁定后没有悬停解锁按钮，要从托盘解锁
+- 没有听歌识曲、任务栏歌词、任务栏缩略图和独占模式
+- 不能选择音频输出设备
+- 不能播放 M4A 和 WMA
+- 本地音乐文件夹不会自动刷新
 
 </details>
 
