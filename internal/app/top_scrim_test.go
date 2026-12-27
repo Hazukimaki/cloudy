@@ -232,6 +232,97 @@ func TestTopVeilBlurAvoidsWhiteBandAndBlursScroll(t *testing.T) {
 	}
 }
 
+// compositeOver composites a premultiplied window frame over a flat backdrop
+// color (such as Windows Mica), matching what DWM displays on screen.
+func compositeOver(src *image.RGBA, bgR, bgG, bgB uint8) *image.RGBA {
+	b := src.Bounds()
+	out := image.NewRGBA(b)
+	for i := 0; i < len(src.Pix); i += 4 {
+		a := int(src.Pix[i+3])
+		inv := 255 - a
+		out.Pix[i+0] = uint8(min(255, int(src.Pix[i+0])+(int(bgR)*inv+127)/255))
+		out.Pix[i+1] = uint8(min(255, int(src.Pix[i+1])+(int(bgG)*inv+127)/255))
+		out.Pix[i+2] = uint8(min(255, int(src.Pix[i+2])+(int(bgB)*inv+127)/255))
+		out.Pix[i+3] = 255
+	}
+	return out
+}
+
+// On a translucent vibrant window (Windows Mica/Acrylic), scrolling content
+// under the blurred top bar must taper smoothly with no abrupt horizontal
+// color cliff at the bottom of the blur strip.
+func TestTopVeilBlurSmoothOnVibrantWindow(t *testing.T) {
+	// Use a warm pink cover backdrop like real cover-colored playlists so any
+	// alpha-stacking seam over light Mica stands out immediately.
+	cover := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			i := cover.PixOffset(x, y)
+			cover.Pix[i+0] = 235
+			cover.Pix[i+1] = 120
+			cover.Pix[i+2] = 145
+			cover.Pix[i+3] = 255
+		}
+	}
+	a := topVeilTestApp(cover, true, true)
+	a.settings.TopVeil = true
+	a.settings.TopVeilBlur = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetDark(false)
+	tt.SetVibrancy(true)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	// Scroll past the highlighted first row so ordinary track rows pass under
+	// the top strip and x=720..960 is open backdrop across y=10..120.
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 520)
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Frame()
+	comp := compositeOver(tt.Image(), 243, 243, 243)
+
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		out, err := os.Create(filepath.Join(dir, "top-scrim-blur-vibrant-pink-scrolled.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(out, comp); err != nil {
+			out.Close()
+			t.Fatal(err)
+		}
+		out.Close()
+	}
+
+	// Measure the steepest row-to-row luminance step in the empty backdrop
+	// across the entire blur strip and past its bottom edge (y=10..120).
+	rowLuma := func(y int) float64 {
+		var sum float64
+		for x := 720; x < 960; x++ {
+			i := comp.PixOffset(x, y)
+			sum += 0.2126*float64(comp.Pix[i]) + 0.7152*float64(comp.Pix[i+1]) + 0.0722*float64(comp.Pix[i+2])
+		}
+		return sum / 240
+	}
+	var maxStep float64
+	var maxY int
+	prev := rowLuma(10)
+	for y := 11; y <= 120; y++ {
+		cur := rowLuma(y)
+		step := cur - prev
+		if step < 0 {
+			step = -step
+		}
+		if step > maxStep {
+			maxStep, maxY = step, y
+		}
+		prev = cur
+	}
+	// A hard boundary line jumps by several luma levels in 1-3 rows; a smooth
+	// single-pass taper stays within ~1 8-bit quantization step per pixel row.
+	if maxStep > 1.5 {
+		t.Fatalf("steep horizontal seam at y=%d: row-to-row luma jump %.2f > 1.5", maxY, maxStep)
+	}
+}
+
 // With NM_FRAMES set, saves an album page whose cover fills the top of the
 // window, in the light and the dark, for the strip over it to be looked at:
 // its scroll edge at rest and scrolled, in each of the window's looks (PR #40,
