@@ -6,24 +6,35 @@
 
 **原生、轻量的第三方网易云音乐桌面客户端**
 
-[![最新版本](https://img.shields.io/github/v/release/nya-owo/cloudy?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e0606a)](https://github.com/nya-owo/cloudy/releases/latest)
-[![下载量](https://img.shields.io/github/downloads/nya-owo/cloudy/total?label=%E4%B8%8B%E8%BD%BD&color=e0606a)](https://github.com/nya-owo/cloudy/releases)
-[![Stars](https://img.shields.io/github/stars/nya-owo/cloudy?label=Stars&color=e0606a)](https://github.com/nya-owo/cloudy/stargazers)
+[![最新版本](https://img.shields.io/github/v/release/alkali210/cloudy?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e0606a)](https://github.com/alkali210/cloudy/releases/latest)
+[![下载量](https://img.shields.io/github/downloads/alkali210/cloudy/total?label=%E4%B8%8B%E8%BD%BD&color=e0606a)](https://github.com/alkali210/cloudy/releases)
+[![Stars](https://img.shields.io/github/stars/alkali210/cloudy?label=Stars&color=e0606a)](https://github.com/alkali210/cloudy/stargazers)
 ![平台](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555)
 [![许可证](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
-[![QQ 交流群](https://img.shields.io/badge/QQ%20%E4%BA%A4%E6%B5%81%E7%BE%A4-573579446-12b7f5)](#交流与反馈)
 
-[下载](#下载) · [界面一览](#界面一览) · [功能](#功能) · [交流与反馈](#交流与反馈) · [构建](#构建) · [更新日志](CHANGELOG.md)
+[下载](#下载) · [Fork 更改](#fork-更改) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [更新日志](CHANGELOG.md)
 
 <img src="docs/media/demo-nowplaying.webp" width="860" alt="正在播放页：丝绸背景随封面变色，歌词逐字点亮">
 
-<sub><a href="https://github.com/nya-owo/cloudy/raw/main/docs/media/demo.mp4">下载 24 秒演示视频</a>（无声，7.5 MB）</sub>
+<sub><a href="https://github.com/alkali210/cloudy/raw/fork/docs/media/demo.mp4">下载 24 秒演示视频</a>（无声，7.5 MB）</sub>
 
 </div>
 
-Cloudy 由 nya 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库已归档，作者现在的项目是 [egoist/mygo-music](https://github.com/egoist/mygo-music)），用 Go 和 [MyGo](https://github.com/egoist/mygo) 编写。界面全部由应用自己绘制，不用 WebView，Windows 安装包约 19 MB。
+本仓库是基于 [nya-owo/cloudy](https://github.com/nya-owo/cloudy) 的自用 Fork，配套使用 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease) 网易云音乐插件。原项目 Cloudy 由 nya-owo 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库已归档，作者现在的项目是 [egoist/mygo-music](https://github.com/egoist/mygo-music)），用 Go 和 [MyGo](https://github.com/egoist/mygo) 编写。界面全部由应用自己绘制，不用 WebView，Windows 安装包约 19 MB。
 
 本项目与网易云音乐官方无关，音乐版权归各权利人所有。
+
+## Fork 更改
+
+在跟踪上游 [nya-owo/cloudy](https://github.com/nya-owo/cloudy) 更新的基础上，本 Fork 新增与改进了以下内容：
+
+- **多人一起听**：支持创建、邀请和加入网易云多人一起听房间（与官方移动端互通），按服务端房间时钟同步播放。
+  - 区分房主与听众权限：房主可切下一首，听众可点歌、顶歌、点赞与撤回本人点播；屏蔽房间内拖进度条、拖动改序与直接点选跳播，在所有播放控制入口（主栏、迷你窗、托盘、缩略图工具栏、系统媒体键）保持一致。
+  - 待播队列展示每首歌的点歌人或系统推荐标记；点赞与顶歌支持每曲单次防重；在房间内收藏当前播放歌曲时自动上报红心动态（`REDHEART`）。
+  - 加固启动、重连、打开面板及重复建房/加房时的多人房间自动恢复，避免误恢复为双人一起听。
+- **房间动态与聊天接收（「聊聊」页签）**：多人一起听面板支持「队列 / 聊聊」切换，独立轮询分页拉取房间文字聊天、点歌/顶歌/点赞/红心动态与系统通知，支持未读角标、贴底跟随与上翻历史不跳动。
+- **长歌单加载优化**：优化大歌单拉取并发与转换开销，改善打开长歌单的加载体验（配合 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease)）。
+- **界面修复与自用发布链路**：修复分析页播放控制按钮与进度时间重叠问题；支持自签名内置网易云插件与自动迁移、Windows 安装包与便携版 ZIP 构建，以及指向当前 Fork 的应用内自动更新与更新公告展示。
 
 ## 界面一览
 
@@ -159,13 +170,12 @@ Cloudy 由 nya 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库�
 
 ## 下载
 
-到 [Releases](https://github.com/nya-owo/cloudy/releases/latest) 下载，安装包排在文件列表最前面。amd64 是 x64 / Intel，arm64 是 ARM64 / Apple 芯片。
+到本仓库 [Releases](https://github.com/alkali210/cloudy/releases/latest) 下载（已内置自签名 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease) 网易云插件，支持应用内更新）。目前 Fork 发布提供 Windows amd64 构建，macOS / Linux 请自行构建或前往上游 [nya-owo/cloudy Releases](https://github.com/nya-owo/cloudy/releases/latest)。
 
-| 系统 | 文件 | 状态 |
+| 系统 | 文件 | 说明 |
 |---|---|---|
-| Windows | `Cloudy-<版本>-<架构>-windows-setup.exe` | |
-| macOS 13.0+ | `Cloudy-<版本>-<架构>-macos.dmg` | 实验性 |
-| Linux | `Cloudy-<版本>-<架构>-linux.deb` | 实验性 |
+| Windows | `Cloudy-<版本>-amd64-windows-setup.exe` | 安装版 |
+| Windows | `Cloudy-<版本>-amd64-windows-portable.zip` | 便携版 |
 
 <details>
 <summary><b>Windows</b>：安装时提示「已保护你的电脑」怎么办</summary>
@@ -173,47 +183,6 @@ Cloudy 由 nya 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库�
 安装包没有代码签名，Windows 可能拦截。点「更多信息」，再选「仍要运行」。
 
 </details>
-
-<details>
-<summary><b>macOS</b>：首次打开提示「已损坏」怎么办</summary>
-
-下载对应架构的 `.dmg` 并拖入「应用程序」。安装包没有经过 Apple 签名和公证，首次打开若提示“已损坏，无法打开”，在终端执行一次：
-
-```bash
-xattr -cr /Applications/Cloudy.app
-```
-
-也可以用一行命令安装最新版，这样装的不会被拦：
-
-```bash
-curl -fsSL https://github.com/nya-owo/cloudy/releases/latest/download/install.sh | sh
-```
-
-未签名的 macOS 构建会把登录态保存在用户数据目录的私有文件（`0600`）中，避免自动更新后反复弹出钥匙串密码或丢失登录。
-
-</details>
-
-<details>
-<summary><b>Linux</b>：安装方式与已知限制</summary>
-
-推荐用上面同一行命令安装，装在 `~/.local` 里，不需要 root，之后能在软件里自动更新。需要 GTK 4.14 或更新的版本（Ubuntu 24.04、Debian 13、Fedora 40 起）；更旧的系统用同一行命令会装上 1.5.3，那是最后一个用 GTK 3 的版本，以后不再更新。Debian / Ubuntu 也可以用 `sudo apt install ./Cloudy-*-linux.deb` 安装 `.deb`，但这样装的版本不能自动更新。声音走 PulseAudio / PipeWire，没有时用 ALSA。登录态存在系统钥匙串，没有钥匙串服务时改存私有文件。
-
-还没有在真机上充分测试，以下功能暂不可用或受限：
-
-- Wayland 下窗口位置记不住，全局快捷键要经系统授权，桌面歌词锁定后没有悬停解锁按钮，要从托盘解锁
-- 没有听歌识曲、任务栏歌词、任务栏缩略图和独占模式
-- 不能选择音频输出设备
-- 不能播放 M4A 和 WMA
-- 本地音乐文件夹不会自动刷新
-
-反馈时请写上发行版和桌面环境（GNOME / KDE…，X11 还是 Wayland）。
-
-</details>
-
-## 交流与反馈
-
-- **QQ 交流群：573579446**，聊使用、问题和新功能
-- 遇到 bug 或有功能建议，欢迎到 [Issues](https://github.com/nya-owo/cloudy/issues) 反馈
 
 ## 构建
 
@@ -226,22 +195,17 @@ go test -timeout 45m ./...  # 运行测试（internal/app 超过默认的 10 分
 go run ./scripts/testshard       # 只跑 internal/app，分 8 个进程同时跑
 ```
 
-## 支持 Cloudy
-
-- [爱发电](https://ifdian.net/a/nya12138)
-- [微信、支付宝](docs/sponsor.md)
-
 ## 贡献者
 
-<a href="https://github.com/nya-owo/cloudy/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=nya-owo/cloudy" alt="贡献者">
+<a href="https://github.com/alkali210/cloudy/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=alkali210/cloudy" alt="贡献者">
 </a>
-
-Cloudy 由 **nya-owo** 开发并维护，同时借助 AI 编程助手 **Claude**（Anthropic）和 **OpenAI Codex** 协助完成开发工作。感谢每一位提 PR、提 Issue 的朋友。
 
 ## 致谢
 
-- [egoist/mygo-music](https://github.com/egoist/mygo-music)：原作者 egoist 现在的项目，本项目修改自它的前身 mygo-cloudmusic（已归档）
+- [nya-owo/cloudy](https://github.com/nya-owo/cloudy)：上游项目，本 Fork 基于该仓库开发与维护
+- [nya-owo/cloudy-netease](https://github.com/nya-owo/cloudy-netease)：官方网易云音乐插件上游仓库
+- [egoist/mygo-music](https://github.com/egoist/mygo-music)：原作者 egoist 现在的项目，Cloudy 修改自它的前身 mygo-cloudmusic（已归档）
 - [MyGo](https://github.com/egoist/mygo)：原生 UI 与应用框架
 - [Lucide](https://lucide.dev)：部分图标（ISC 许可）
 - [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi)：eapi 加密与登录流程的参考
