@@ -83,9 +83,6 @@ func (l *trackList) dragged(row ui.Element, at func() int, tr func() *music.Trac
 			if e.Kind == ui.PointerCancel {
 				d.settle()
 			} else if pl := a.orderable(l.tracks); pl != nil {
-				// The release can cross a row boundary after the last move.
-				d.pointer = e.Window.Y
-				l.drag()
 				a.dropSongs(pl, l.tracks)
 			} else {
 				d.settle()
@@ -252,9 +249,7 @@ func (a *app) songCard(l *trackList) {
 		})
 		// Where it is: in the hand, or on its way to its row, wherever the
 		// list scrolls that meanwhile.
-		// The order can change after settling starts. Keep the release
-		// position fixed and animate the fraction of the way to the row.
-		progress := ui.NewAnimated(0, motionLand)
+		off := ui.NewAnimated(0, motionLand)
 		home := func() float32 { return d.baseNow(a) + float32(at())*songRowH }
 		follow(func() bool { return d.settling }, func(settling, _ bool) {
 			if !settling {
@@ -270,18 +265,19 @@ func (a *app) songCard(l *trackList) {
 				end()
 				return
 			}
-			progress.Set(1)
+			off.Jump(d.y - ui.Untrack(home))
+			off.Set(0)
 			c.After(motionLand.Spring.Duration+60*time.Millisecond, end)
 		})
 		y := now(func() float32 {
 			if d.settling {
-				return min(max(d.y+(home()-d.y)*progress.Get(), d.top-songRowH), d.bottom)
+				return min(max(home()+off.Get(), d.top-songRowH), d.bottom)
 			}
 			return d.y
 		})
 		// Settling, the pane stays until the song is nearly home, so that the
 		// two end together.
-		lifted := func() bool { return !d.settling || abs32(y()-home()) > 6 }
+		lifted := func() bool { return !d.settling || abs32(off.Get()) > 6 }
 		lift := func() float32 { return b2f(now(lifted)()) }
 		if a.motion != motionOff {
 			k := ui.NewAnimated(0, motionFast)

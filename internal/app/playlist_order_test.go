@@ -86,30 +86,6 @@ func dragSong(t *testing.T, tt *ui.Tester, from, to string) {
 	tt.Frame()
 }
 
-// A release beyond the last move carries the song across one more row.
-func TestDragSongLastStep(t *testing.T) {
-	a, calls, answers := orderTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 900)
-	settle(tt)
-	r, ok := tt.Find("歌曲 1")
-	if !ok {
-		t.Fatal("missing first song")
-	}
-	p := ui.Point{X: r.X, Y: r.Y + r.H/2}
-	tt.Press(p, 0)
-	p.Y += 70
-	tt.MoveTo(p)
-	tt.Frame()
-	p.Y += 20
-	tt.Release(p)
-	tt.Frame()
-	if got := listed(a); !slices.Equal(got, []int64{2, 3, 1, 4, 5}) {
-		t.Fatalf("listed %v", got)
-	}
-	answers <- nil
-	wantCall(t, calls, []int64{1}, 4)
-}
-
 // A song dragged in the listener's own playlist goes there at once, and
 // NetEase is told; the press plays nothing.
 func TestDragSongInPlaylist(t *testing.T) {
