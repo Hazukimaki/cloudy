@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 1.5.5-multi.1; empty = mygo.json version + -multi.<run>)"
+        description: "Release version without leading v (e.g. 1.5.5-rev.1; empty = mygo.json version + -rev.<run>)"
         required: false
         default: ""
       plugin_repo:
@@ -83,12 +83,12 @@ jobs:
             version="${INPUT_VERSION#v}"
             if [ -z "$version" ]; then
               base="$(jq -r .version mygo.json)"
-              version="${base}-multi.${GITHUB_RUN_NUMBER}"
+              version="${base}-rev.${GITHUB_RUN_NUMBER}"
             fi
             tag="fork-${version}"
           fi
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Expected a version like 1.5.5-multi.1"
+            echo "::error::Expected a version like 1.5.5-rev.1"
             exit 1
           fi
           # One runner per system, even when it builds both architectures.
@@ -130,13 +130,32 @@ jobs:
             -version "$VERSION" \
             -tag-prefix "${TAG%"$VERSION"}"
 
-          if ! grep -Fxq "## $VERSION" CHANGELOG.md; then
+          extract_notes() {
+            awk -v heading="## ${VERSION}" '
+              { sub(/\r$/, "") }
+              /^## / { inside = ($0 == heading); next }
+              inside { lines[++n] = $0 }
+              END {
+                s = 1
+                while (s <= n && lines[s] == "") s++
+                e = n
+                while (e >= s && lines[e] == "") e--
+                for (i = s; i <= e; i++) print lines[i]
+              }
+            ' CHANGELOG.md
+          }
+
+          extract_notes > "$RUNNER_TEMP/notes.md"
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
             {
-              printf '# 更新日志\n\n## %s\n\n- 自用分支构建（含多人一起听与内置 %s 插件）\n\n' "$VERSION" "$PLUGIN_REPO"
+              printf '# 更新日志\n\n## %s\n\n- 自用分支构建（内置 %s 插件）\n\n' "$VERSION" "$PLUGIN_REPO"
               tail -n +2 CHANGELOG.md
             } > CHANGELOG.md.new
             mv CHANGELOG.md.new CHANGELOG.md
+            extract_notes > "$RUNNER_TEMP/notes.md"
           fi
+          test -s "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
 
       - name: Verify bundled plugin signature, update feed, and installation
         env:
@@ -166,7 +185,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: fork-inputs
-          path: ${{ runner.temp }}/fork.patch
+          path: |
+            ${{ runner.temp }}/fork.patch
+            ${{ runner.temp }}/notes.md
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -242,6 +263,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: fork-inputs
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        with:
           pattern: fork-assets-*
           merge-multiple: true
           path: release-assets
@@ -251,20 +276,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
-          MATRIX: ${{ needs.prepare.outputs.matrix }}
           PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
         run: |
           set -euo pipefail
-          targets=$(jq -r 'map(.platforms) | join(", ")' <<< "$MATRIX")
+          test -s "$RUNNER_TEMP/notes.md"
           if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft); then
             if [ "$draft" = false ] && [ "$PUBLISH" != true ]; then
               echo "::error::$TAG is already published. Choose another version for a draft."
               exit 1
             fi
+            if [ "$draft" = true ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --title "Cloudy $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
-              --target "$GITHUB_SHA" --title "Cloudy $VERSION" --generate-notes \
-              --notes "自用构建（内置 $PLUGIN_REPO 多人一起听插件）。构建目标为 $targets。"
+              --target "$GITHUB_SHA" --title "Cloudy $VERSION" \
+              --notes-file "$RUNNER_TEMP/notes.md"
             draft=true
           fi
 
