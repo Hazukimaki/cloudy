@@ -42,6 +42,17 @@ func TestReleaseTag(t *testing.T) {
 			t.Errorf("%s: %s, want %s", version, got, want)
 		}
 	}
+	// Fork builds tag releases with a fork- prefix rather than v.
+	for version, want := range map[string]string{
+		"1.5.5-multi.3":      "fork-1.5.5-multi.3",
+		"v1.5.5-multi.3":     "fork-1.5.5-multi.3",
+		"fork-1.5.5-multi.3": "fork-1.5.5-multi.3",
+		"1.5.5-preview.1":    "preview-1.5.5-preview.1",
+	} {
+		if got := releaseTagWith(version, "fork-"); got != want {
+			t.Errorf("fork %s: %s, want %s", version, got, want)
+		}
+	}
 }
 
 // Previews are made for macOS and Linux too, whose listeners choose the

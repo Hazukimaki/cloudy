@@ -22,11 +22,12 @@ func main() {
 	repo := flag.String("repo", "", "GitHub owner/repo for app updates (e.g. alkali210/cloudy)")
 	pluginRepo := flag.String("plugin-repo", "", "GitHub owner/repo for the NetEase plugin (e.g. alkali210/cloudy-netease)")
 	version := flag.String("version", "", "optional version override for mygo.json (without leading v)")
+	tagPrefix := flag.String("tag-prefix", "fork-", "prefix for GitHub release tags (e.g. fork-)")
 	pubFlag := flag.String("public-key", "", "base64 Ed25519 public key (defaults to deriving from MYGO_UPDATER_PRIVATE_KEY)")
 	skipVerify := flag.Bool("skip-verify", false, "skip verifying internal/app/bundled/netease.zip against netease.sig")
 	flag.Parse()
 
-	if err := run(*root, *repo, *pluginRepo, strings.TrimPrefix(strings.TrimSpace(*version), "v"), strings.TrimSpace(*pubFlag), os.Getenv("MYGO_UPDATER_PRIVATE_KEY"), *skipVerify); err != nil {
+	if err := run(*root, *repo, *pluginRepo, strings.TrimPrefix(strings.TrimSpace(*version), "v"), *tagPrefix, strings.TrimSpace(*pubFlag), os.Getenv("MYGO_UPDATER_PRIVATE_KEY"), *skipVerify); err != nil {
 		fmt.Fprintf(os.Stderr, "fork-prepare: %v\n", err)
 		os.Exit(1)
 	}
@@ -50,12 +51,15 @@ func derivePublicKey(privateKeyB64 string) (string, error) {
 	return base64.StdEncoding.EncodeToString(pub), nil
 }
 
-func run(root, repo, pluginRepo, version, pubKeyB64, privKeyB64 string, skipVerify bool) error {
+func run(root, repo, pluginRepo, version, tagPrefix, pubKeyB64, privKeyB64 string, skipVerify bool) error {
 	if repo == "" {
 		return errors.New("-repo is required")
 	}
 	if pluginRepo == "" {
 		return errors.New("-plugin-repo is required")
+	}
+	if tagPrefix == "" {
+		tagPrefix = "v"
 	}
 	if pubKeyB64 == "" {
 		if privKeyB64 == "" {
@@ -82,6 +86,15 @@ func run(root, repo, pluginRepo, version, pubKeyB64, privKeyB64 string, skipVeri
 		return err
 	}
 	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "updatesource.go"), "releasesURL", "https://github.com/"+repo+"/releases/"); err != nil {
+		return err
+	}
+	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "whats_new.go"), "releaseRepo", repo); err != nil {
+		return err
+	}
+	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "channel.go"), "releaseTagPrefix", tagPrefix); err != nil {
+		return err
+	}
+	if err := patchGoStringVar(filepath.Join(root, "internal", "app", "links.go"), "manualDownloadURL", ""); err != nil {
 		return err
 	}
 	if !skipVerify {

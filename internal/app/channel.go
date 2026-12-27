@@ -62,13 +62,23 @@ func isPreview(version string) bool { return strings.Contains(version, "-preview
 // test build of one. A development build has no version.
 func isRelease(version string) bool { return version != "" && !isPreview(version) }
 
+// releaseTagPrefix is prepended to non-preview release tags on GitHub.
+const releaseTagPrefix = "v"
+
 // releaseTag is the tag of the release on GitHub of version.
 func releaseTag(version string) string {
+	return releaseTagWith(version, releaseTagPrefix)
+}
+
+func releaseTagWith(version, prefix string) string {
 	version = strings.TrimPrefix(version, "v")
 	if isPreview(version) {
 		return "preview-" + version
 	}
-	return "v" + version
+	if prefix != "" && strings.HasPrefix(version, prefix) {
+		return version
+	}
+	return prefix + version
 }
 
 // takesPreviews reports whether the listener chose the previews.

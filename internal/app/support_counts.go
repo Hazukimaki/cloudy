@@ -22,17 +22,21 @@ type supportCounts struct {
 	updates, issues, prs int
 }
 
+// supportRepo is the upstream repository that hosts the thanks wall and its
+// community stats, separate from releaseRepo so fork builds keep the wall intact.
+const supportRepo = "nya-owo/cloudy"
+
 // supportIssueQuery and supportPRQuery are what the numbers count: issues
 // closed as done, and pull requests merged, by anyone.
 const (
-	supportIssueQuery = "repo:" + releaseRepo + " is:issue is:closed reason:completed"
-	supportPRQuery    = "repo:" + releaseRepo + " is:pr is:merged"
+	supportIssueQuery = "repo:" + supportRepo + " is:issue is:closed reason:completed"
+	supportPRQuery    = "repo:" + supportRepo + " is:pr is:merged"
 )
 
 // supportIssuesPage and supportPRsPage are where a click on a number goes.
 const (
-	supportIssuesPage = "https://github.com/" + releaseRepo + "/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted"
-	supportPRsPage    = "https://github.com/" + releaseRepo + "/pulls?q=is%3Apr+is%3Amerged"
+	supportIssuesPage = "https://github.com/" + supportRepo + "/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted"
+	supportPRsPage    = "https://github.com/" + supportRepo + "/pulls?q=is%3Apr+is%3Amerged"
 )
 
 // supportWorkCounts are the issues and pull requests to show: GitHub's
@@ -90,7 +94,7 @@ func (a *app) supportUpdates(d *supportData) int {
 var fetchReleaseCount = func(ctx context.Context) (int, error) {
 	n := 0
 	for page := 1; page <= 10; page++ {
-		u := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100&page=%d", releaseRepo, page)
+		u := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100&page=%d", supportRepo, page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return 0, err

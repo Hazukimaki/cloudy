@@ -62,7 +62,8 @@ var fetchReleaseNotes = func(ctx context.Context, version string) (string, error
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	res, err := http.DefaultClient.Do(req)
+	req.Header.Set("User-Agent", "Cloudy")
+	res, err := updateClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -369,4 +370,4 @@ const callForSources = "Cloudy 现在能接入任何音源插件。会写 JavaSc
 
 // pluginDocsURL is how a plugin is made.
 // The contract lives beside the official plugin until the split reaches main.
-const pluginDocsURL = "https://github.com/nya-owo/cloudy-netease/blob/main/docs/plugins.zh-CN.md"
+const pluginDocsURL = "https://github.com/" + netEaseRepo + "/blob/main/docs/plugins.zh-CN.md"

@@ -36,11 +36,14 @@ func TestForkPreparePatchesAndVerifies(t *testing.T) {
 	mustWrite("internal/plugin/release.go", []byte("package plugin\nvar publicKey = \"old\"\n"))
 	mustWrite("internal/app/ui_source_setup.go", []byte("package app\nconst netEaseRepo = \"nya-owo/cloudy-netease\"\n"))
 	mustWrite("internal/app/updatesource.go", []byte("package app\nconst releasesURL = \"https://github.com/nya-owo/cloudy/releases/\"\n"))
+	mustWrite("internal/app/whats_new.go", []byte("package app\nconst releaseRepo = \"nya-owo/cloudy\"\n"))
+	mustWrite("internal/app/channel.go", []byte("package app\nconst releaseTagPrefix = \"v\"\n"))
+	mustWrite("internal/app/links.go", []byte("package app\nvar manualDownloadURL = \"https://pan.quark.cn/s/example\"\n"))
 	archive := []byte("fake-zip-payload")
 	mustWrite("internal/app/bundled/netease.zip", archive)
 	mustWrite("internal/app/bundled/netease.sig", []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, archive))+"\n"))
 
-	if err := run(dir, "alkali210/cloudy", "alkali210/cloudy-netease", "1.5.5-multi.1", "", privB64, false); err != nil {
+	if err := run(dir, "alkali210/cloudy", "alkali210/cloudy-netease", "1.5.5-multi.1", "fork-", "", privB64, false); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 
@@ -73,10 +76,22 @@ func TestForkPreparePatchesAndVerifies(t *testing.T) {
 	if !strings.Contains(string(updateGo), `const releasesURL = "https://github.com/alkali210/cloudy/releases/"`) {
 		t.Fatalf("updatesource.go not patched: %s", updateGo)
 	}
+	whatsNewGo, _ := os.ReadFile(filepath.Join(dir, "internal/app/whats_new.go"))
+	if !strings.Contains(string(whatsNewGo), `const releaseRepo = "alkali210/cloudy"`) {
+		t.Fatalf("whats_new.go not patched: %s", whatsNewGo)
+	}
+	channelGo, _ := os.ReadFile(filepath.Join(dir, "internal/app/channel.go"))
+	if !strings.Contains(string(channelGo), `const releaseTagPrefix = "fork-"`) {
+		t.Fatalf("channel.go not patched: %s", channelGo)
+	}
+	linksGo, _ := os.ReadFile(filepath.Join(dir, "internal/app/links.go"))
+	if !strings.Contains(string(linksGo), `var manualDownloadURL = ""`) {
+		t.Fatalf("links.go not patched: %s", linksGo)
+	}
 
 	// Tampered bundled zip must be rejected.
 	mustWrite("internal/app/bundled/netease.zip", []byte("tampered"))
-	if err := run(dir, "alkali210/cloudy", "alkali210/cloudy-netease", "", "", privB64, false); err == nil {
+	if err := run(dir, "alkali210/cloudy", "alkali210/cloudy-netease", "", "fork-", "", privB64, false); err == nil {
 		t.Fatal("expected verification failure for tampered netease.zip")
 	}
 }

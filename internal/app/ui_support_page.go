@@ -44,7 +44,7 @@ func (a *app) supportPage(k *settingsKit) {
 	// What helps besides money.
 	k.title("不付钱也能帮忙")
 	grid(just(3)).Style(style.GapX(12)).Children(func() {
-		a.supportTile(ink, "support-star", "给仓库点个 Star", supportIconStar, style.Hex("#b97a1c"), func() { openLink(appSource) })
+		a.supportTile(ink, "support-star", "给仓库点个 Star", supportIconStar, style.Hex("#b97a1c"), func() { openLink("https://github.com/" + supportRepo) })
 		a.supportTile(ink, "support-bilibili", "在 B 站一键三连", supportIconTV, style.Hex("#d1527f"), func() { openLink(supportBilibili()) })
 		a.supportTile(ink, "support-feedback", "告诉我哪里不好用", iconComment, style.Hex("#5a6fc4"), func() {
 			st.page = false

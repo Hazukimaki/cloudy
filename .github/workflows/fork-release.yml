@@ -107,7 +107,8 @@ jobs:
           go run ./scripts/fork-prepare \
             -repo "$GITHUB_REPOSITORY" \
             -plugin-repo "$PLUGIN_REPO" \
-            -version "${{ steps.meta.outputs.version }}"
+            -version "${{ steps.meta.outputs.version }}" \
+            -tag-prefix "fork-"
 
       - name: Ensure changelog entry for update dialog
         run: |
@@ -136,6 +137,9 @@ jobs:
           run_test ./scripts/fork-prepare/...
           run_test ./internal/plugin -run '^TestSignature$'
           run_test ./internal/app -run '^(TestBundledNetEase|TestUpdateFeedTakesTheNewer)'
+          grep -q "const releaseRepo = \"${GITHUB_REPOSITORY}\"" internal/app/whats_new.go
+          grep -q 'const releaseTagPrefix = "fork-"' internal/app/channel.go
+          grep -q 'var manualDownloadURL = ""' internal/app/links.go
 
       - name: Install NSIS and zip
         run: |
@@ -220,6 +224,7 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "Cloudy ${version}" \
               --notes "自用构建（内置 ${PLUGIN_REPO} 多人一起听插件，含安装包与便携版 ZIP）。" \
+              --generate-notes \
               $draft_flag
           fi
           gh release upload "$tag" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -20,7 +20,7 @@ import (
 // first author's project: Cloudy was made from egoist/mygo-cloudmusic, since
 // archived, which goes on as mygo-music.
 const (
-	appSource     = "https://github.com/nya-owo/cloudy"
+	appSource     = "https://github.com/" + releaseRepo
 	appOrigin     = "https://github.com/" + appOriginName
 	appOriginName = "egoist/mygo-music"
 )
