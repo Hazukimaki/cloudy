@@ -1,10 +1,83 @@
 package app
 
 import (
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/together"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// An open queue must lose its drag handlers in a multi room and regain them when leaving.
+func TestTogetherQueueDragModes(t *testing.T) {
+	for _, pair := range []bool{false, true} {
+		a, tt := queueApp(6)
+		a.motion = motionOff
+		r := &a.together
+		r.in, r.multi = true, true
+		r.mroom = together.MultiRoom{ID: "r", Permission: music.MultiRoomPermission{TopSong: true}}
+		r.mcur = music.MultiRoomSong{Song: "100", BizID: "current"}
+		for _, tr := range a.pl.Queue()[1:] {
+			r.mqueue = append(r.mqueue, music.MultiRoomSong{Song: tr.ID, BizID: tr.ID})
+		}
+		api := &stubMultiAPI{state: music.MultiRoomState{Room: &music.MultiRoom{ID: "r"}}, operated: make(chan music.MultiSongOp, 1)}
+		r.ms = together.NewMulti(api, "1", time.Now)
+		if _, _, ok, err := r.ms.Restore(); !ok || err != nil {
+			t.Fatal(err)
+		}
+		drag := func(want bool) {
+			t.Helper()
+			a.redraw()
+			tt.Frame()
+			tt.Advance(time.Second)
+			row, ok := tt.Find("第 3 首")
+			over, ok2 := tt.Find("第 5 首")
+			if !ok || !ok2 {
+				t.Fatal("missing queue rows")
+			}
+			order, _ := a.pl.PlayOrder()
+			before := slices.Clone(order)
+			// An active drag dims the original title even before a drop is attempted.
+			light := func() (v uint8) {
+				img := tt.Image()
+				for y := int(row.Y); y < int(row.Y+row.H); y++ {
+					for x := int(row.X); x < int(row.X+min(row.W, 60)); x++ {
+						v = max(v, img.RGBAAt(x, y).G)
+					}
+				}
+				return
+			}
+			plain := light()
+			from := ui.Point{X: row.X + 120, Y: row.Y + row.H/2}
+			to := ui.Point{X: 200, Y: over.Y + over.H - 1}
+			tt.MoveTo(from)
+			tt.PressButton(from, 0, 1)
+			tt.MoveTo(ui.Point{X: from.X, Y: from.Y + 12})
+			tt.MoveTo(to)
+			tt.Frame()
+			tt.Frame()
+			if dim := int(light()) < int(plain)*7/10; dim != want {
+				t.Errorf("drag state %v, want %v", dim, want)
+			}
+			tt.ReleaseButton(to, 0)
+			tt.Frame()
+			tt.Frame()
+			after, _ := a.pl.PlayOrder()
+			if slices.Equal(before, after) == want {
+				t.Errorf("order %v -> %v, want reorder %v", before, after, want)
+			}
+			if r.busy != "" || len(api.operated) != 0 {
+				t.Fatalf("drag initiated room operation: %q", r.busy)
+			}
+		}
+		drag(false)
+		r.in, r.multi = pair, false
+		drag(true)
+	}
+}
 
 // Dragged, a song of the queue is faint where it was, as a copy of it moves
 // with the pointer, and the row under that does not light up.

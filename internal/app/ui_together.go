@@ -297,10 +297,26 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.TextAlign(s.Center), s.Margin(0, 0, 10, 0))
 	})
 
+	when(func() bool { return !t.chat.unsupported }, func() {
+		a.roomChatTabs()
+	})
+	when(func() bool { return t.chat.tab == 1 }, func() {
+		a.roomChatView(ink)
+	}, func() {
+		a.roomQueueView(ink, tick)
+	})
+	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
+		menuLine(ink)
+		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
+	})
+}
+
+func (a *app) roomQueueView(ink paneInk, tick func() int) {
+	t := &a.together
 	// Scroll the variable-length room body so small windows always keep the
 	// header and the leave action visible.
 	ui.ScrollView().Style(
-		s.MaxHeight(func() float32 { return min(max(a.winHeight()-250, 140), 380) }),
+		s.MaxHeight(a.roomBodyHeight),
 		s.Padding(0, 14, 4, 14),
 		s.Gap(2),
 	).Children(func() {
@@ -399,7 +415,13 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 			})).Style(s.FontSize(11.5), s.TextColor(ink.muted))
 		})
 		const rowHeight = 40
-		ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) string { return ms.Song + ":" + ms.BizID }, func(ms music.MultiRoomSong) {
+		type queueRowKey struct {
+			song, biz, rcmd string
+			system          bool
+		}
+		ui.For(now(func() []music.MultiRoomSong { return t.mqueue }), func(ms music.MultiRoomSong) queueRowKey {
+			return queueRowKey{song: ms.Song, biz: ms.BizID, rcmd: ms.RcmdUID, system: ms.System}
+		}, func(ms music.MultiRoomSong) {
 			ui.Row().Style(s.Height(rowHeight), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(8), s.Radius(14), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Text(now(func() string {
@@ -432,15 +454,14 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 						return t.busy != "" || a.togetherMultiTopped(ms)
 					}, false).OnClick(func() { a.togetherMultiTopSong(ms) })
 				})
+				when(func() bool { return a.togetherMultiCanRemove(ms) }, func() {
+					settingAction(ink, pal.accent, "删除", nil, func() bool { return t.busy != "" }, true).
+						OnClick(func() { a.togetherMultiRemoveSong(ms) })
+				})
 			})
 		})
 
 		a.togetherFriends(ink)
-	})
-
-	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
-		menuLine(ink)
-		a.menuRow(menuAction{label: "退出多人一起听", icon: iconSignOut, danger: true}, false, true, ink).OnClick(a.togetherLeave)
 	})
 }
 

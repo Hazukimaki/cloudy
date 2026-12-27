@@ -88,6 +88,10 @@ func (s together) End(ctx context.Context, room string) (music.RoomTotals, error
 
 type multiTogether struct{ *Plugin }
 
+func (s multiTogether) MsgHistory(ctx context.Context, room, cursor, viewer string) (music.MultiChatPage, error) {
+	return result[music.MultiChatPage](ctx, s.Plugin, "cloudy.multiTogether.msgHistory", args{"room": room, "cursor": cursor, "viewer": viewer})
+}
+
 func (s multiTogether) Status(ctx context.Context) (music.MultiRoomState, error) {
 	return result[music.MultiRoomState](ctx, s.Plugin, "cloudy.multiTogether.status", args{})
 }

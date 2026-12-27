@@ -652,16 +652,13 @@ func (a *app) automationAction(req automationRequest) error {
 		}
 		a.pl.SetMode(player.PlayMode(mode))
 	case "play_queue_item":
+		if a.inMultiTogether() {
+			return errors.New("unsupported: the room controls play order")
+		}
 		if req.Index == nil || *req.Index < 0 || *req.Index >= len(a.pl.Queue()) {
 			return errors.New("queue index is outside the current queue")
 		}
-		if a.inMultiTogether() {
-			if !a.togetherMultiPlayQueued(a.pl.Queue()[*req.Index].ID) {
-				return errors.New("unsupported: cannot switch to that room queue item")
-			}
-		} else {
-			a.pl.Jump(*req.Index)
-		}
+		a.pl.Jump(*req.Index)
 	case "together_open", "together_create", "together_join", "together_leave":
 		if err := a.automationTogether(req); err != nil {
 			return err

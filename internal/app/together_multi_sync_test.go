@@ -89,21 +89,45 @@ func TestTogetherMultiLocalDrift(t *testing.T) {
 	}
 }
 
-// A missing queue item or a forbidden promotion must not silently skip a song.
-func TestTogetherMultiQueuedRejectsInvalidSwitch(t *testing.T) {
-	a := newTestApp()
-	a.profile = &music.Account{ID: "me"}
-	s := &a.together
-	s.in, s.multi = true, true
-	s.ms = together.NewMulti(&stubMultiAPI{}, "me", time.Now)
-	s.mroom.Creator = "me"
-	s.mroom.Permission.SwitchSong = true
-	s.mcur = music.MultiRoomSong{Song: "1", BizID: "a"}
-	s.mqueue = []music.MultiRoomSong{{Song: "2"}, {Song: "3", BizID: "c"}}
-	for _, song := range []string{"missing", "2", "3"} {
-		a.togetherMultiPlayQueued(song)
-		if s.busy != "" {
-			t.Fatalf("invalid selection %q started an operation", song)
+// Picking a queued song in the wall never promotes or skips, even for the host.
+func TestTogetherMultiWallClickNeverAutoTopsOrSwitches(t *testing.T) {
+	for _, isHost := range []bool{true, false} {
+		a, tt := wallApp(t, 6, 0)
+		me := "2"
+		if isHost {
+			me = "1"
+		}
+		a.profile = &music.Account{ID: me}
+		s := &a.together
+		s.in, s.multi = true, true
+		api := &stubMultiAPI{
+			state: music.MultiRoomState{Room: &music.MultiRoom{ID: "r"}},
+			opRes: music.MultiSongOpResult{OK: true},
+		}
+		s.ms = together.NewMulti(api, me, time.Now)
+		if _, _, _, err := s.ms.Restore(); err != nil {
+			t.Fatal(err)
+		}
+		s.mroom = together.MultiRoom{
+			ID: "r", Creator: "1",
+			Permission: music.MultiRoomPermission{SwitchSong: true, TopSong: true, AddSong: true},
+		}
+		s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+		s.mqueue = []music.MultiRoomSong{{Song: "2", BizID: "b2"}, {Song: "3", BizID: "b3"}}
+		a.redraw()
+		tt.Frame()
+		if err := tt.Click("歌002"); err != nil {
+			t.Fatalf("host=%v: click wall cover: %v", isHost, err)
+		}
+		tt.Frame()
+		if s.busy != "" || a.pl.Current().Name != "歌000" {
+			t.Fatalf("host=%v: wall click changed state: busy=%q cur=%s", isHost, s.busy, a.pl.Current().Name)
+		}
+		api.mu.Lock()
+		gotOps := len(api.ops)
+		api.mu.Unlock()
+		if gotOps != 0 {
+			t.Fatalf("host=%v: wall click sent ops: %+v", isHost, api.ops)
 		}
 	}
 }

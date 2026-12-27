@@ -69,7 +69,7 @@ type MultiSession struct {
 	version    int64
 	playSong   string
 	playBizID  string
-	nextKey    string
+	next       []music.MultiRoomSong
 	playPos    time.Duration
 	playDur    time.Duration
 	playAt     time.Time
@@ -249,7 +249,48 @@ func (s *MultiSession) Link(ctx context.Context) (string, error) {
 	return s.api.Link(ctx, id, s.me)
 }
 
-// Operate performs a song operation (ADD, TOP, LIKE, SWITCH) in the current room.
+// MsgHistory is read-only and independent of the playback operation lock.
+// The viewer comes from the signed-in session, never from a message or UI input.
+func (s *MultiSession) MsgHistory(ctx context.Context, room, cursor string) (music.MultiChatPage, error) {
+	chat, ok := s.api.(music.MultiChat)
+	if !ok || s.me == "" {
+		return music.MultiChatPage{}, music.ErrUnsupported
+	}
+	s.mu.Lock()
+	gen, current := s.gen, s.room.ID
+	s.mu.Unlock()
+	if room == "" || room != current {
+		return music.MultiChatPage{}, ErrEnded
+	}
+	page, err := chat.MsgHistory(ctx, room, cursor, s.me)
+	if s.checkGen(gen) != nil {
+		return music.MultiChatPage{}, ErrEnded
+	}
+	return page, err
+}
+
+// RedHeart is a best-effort activity, not a playback command. Recheck the
+// entry after any heartbeat or switch ahead of us. Neither a refusal nor a
+// late snapshot should change playback, polling backoff or the personal save.
+func (s *MultiSession) RedHeart(ctx context.Context, stop <-chan struct{}, room, song, biz string) bool {
+	s.op.Lock()
+	defer s.op.Unlock()
+	s.mu.Lock()
+	current := room != "" && room == s.room.ID && song == s.playSong && biz != "" && biz == s.playBizID
+	s.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return false
+	default:
+	}
+	res, err := s.api.Operate(ctx, room, music.MultiSongOp{Type: music.MultiOpRedHeart, Song: song, BizID: biz})
+	return err == nil && res.OK
+}
+
+// Operate performs a song operation in the current room.
 // Any updated playback snapshot returned by the server is applied immediately.
 func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*MultiFollow, string, error) {
 	gen := s.genOf()
@@ -294,9 +335,28 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 // Poll refreshes playback state via heartbeat and periodically refreshes room
 // members and permissions via Status. ErrEnded means the room is gone.
 func (s *MultiSession) Poll() (*MultiFollow, error) {
+	return s.poll(context.Background())
+}
+
+// Refresh is Poll bounded by ctx, used for on-demand refreshes after an
+// operation whose response omits the updated queue.
+func (s *MultiSession) Refresh(ctx context.Context) (*MultiFollow, error) {
+	return s.poll(ctx)
+}
+
+func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	gen := s.genOf()
 	s.op.Lock()
 	defer s.op.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	id, stale := s.room.ID, s.gen != gen
 	wantStatus := !s.now().Before(s.nextStatus)
@@ -308,7 +368,7 @@ func (s *MultiSession) Poll() (*MultiFollow, error) {
 	var f *MultiFollow
 	if wantStatus {
 		sent := s.now()
-		st, err := s.api.Status(context.Background())
+		st, err := s.api.Status(ctx)
 		if err != nil {
 			return nil, s.noteFailure(gen, err)
 		}
@@ -331,7 +391,7 @@ func (s *MultiSession) Poll() (*MultiFollow, error) {
 		s.mu.Unlock()
 	}
 	sent := s.now()
-	beat, err := s.api.Heartbeat(context.Background(), id)
+	beat, err := s.api.Heartbeat(ctx, id)
 	if err != nil {
 		// Status may have already advanced the session; don't lose its update.
 		err = s.noteFailure(gen, err)
@@ -472,8 +532,10 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 		pos = dur
 	}
 	songChanged := p.Play.Song != s.playSong || (p.Play.BizID != "" && p.Play.BizID != s.playBizID)
-	nk := multiNextKey(p.Next)
-	listChanged := nk != s.nextKey
+	next := mergeMultiNames(p.Next, s.next)
+	// The requester and system flag determine who can remove each entry, while
+	// inline RcmdName is omitted by heartbeats and must not look like a change.
+	listChanged := !sameMultiQueue(next, s.next)
 
 	// Check whether our estimated clock drifted too far from the server's clock.
 	drifted := false
@@ -487,7 +549,7 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 	s.version = max(s.version, p.Version)
 	s.playSong = p.Play.Song
 	s.playBizID = p.Play.BizID
-	s.nextKey = nk
+	s.next = next
 	s.playPos = pos
 	s.playDur = dur
 	s.playAt = now
@@ -497,7 +559,7 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 	}
 	return &MultiFollow{
 		Play:        *p.Play,
-		Next:        slices.Clone(p.Next),
+		Next:        slices.Clone(next),
 		Position:    pos,
 		Duration:    dur,
 		Version:     p.Version,
@@ -505,6 +567,42 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 		SongChanged: songChanged,
 		ListChanged: listChanged,
 	}
+}
+
+func sameMultiSong(a, b music.MultiRoomSong) bool {
+	return a.Song == b.Song && a.BizID == b.BizID && a.RcmdUID == b.RcmdUID && a.System == b.System
+}
+
+func sameMultiQueue(a, b []music.MultiRoomSong) bool {
+	return slices.EqualFunc(a, b, sameMultiSong)
+}
+
+// mergeMultiNames keeps inline requester names from the previous snapshot when
+// a heartbeat omits them, so UI rows do not lose names or flicker between polls.
+func mergeMultiNames(next, prev []music.MultiRoomSong) []music.MultiRoomSong {
+	if len(next) == 0 {
+		return nil
+	}
+	out := slices.Clone(next)
+	for i := range out {
+		if out[i].RcmdName != "" || out[i].RcmdUID == "" {
+			continue
+		}
+		for _, old := range prev {
+			if old.RcmdName == "" {
+				continue
+			}
+			if out[i].BizID != "" && old.BizID == out[i].BizID && old.RcmdUID == out[i].RcmdUID {
+				out[i].RcmdName = old.RcmdName
+				break
+			}
+			if out[i].BizID == "" && old.Song == out[i].Song && old.RcmdUID == out[i].RcmdUID {
+				out[i].RcmdName = old.RcmdName
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (s *MultiSession) cloneRoomLocked() MultiRoom {
@@ -525,7 +623,7 @@ func (s *MultiSession) resetLocked() {
 func (s *MultiSession) clearLocked() {
 	s.room = MultiRoom{}
 	s.version = 0
-	s.playSong, s.playBizID, s.nextKey = "", "", ""
+	s.playSong, s.playBizID, s.next = "", "", nil
 	s.playPos, s.playDur, s.playAt = 0, 0, time.Time{}
 	s.nextStatus = time.Time{}
 	s.beatEvery = 0
@@ -557,20 +655,6 @@ func halfRTT(sent, got time.Time) time.Duration {
 		return d / 2
 	}
 	return 0
-}
-
-func multiNextKey(list []music.MultiRoomSong) string {
-	if len(list) == 0 {
-		return ""
-	}
-	out := make([]byte, 0, len(list)*16)
-	for _, s := range list {
-		out = append(out, s.Song...)
-		out = append(out, ':')
-		out = append(out, s.BizID...)
-		out = append(out, ',')
-	}
-	return string(out)
 }
 
 // String shows the multi-person room for logs.

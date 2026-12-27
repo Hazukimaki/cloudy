@@ -56,6 +56,7 @@ type route struct {
 type app struct {
 	plugins  pluginManager
 	pluginUI pluginView
+	testMain func(func()) // test-only main-thread queue when win is nil
 	// scrobbleStart is the song whose start NetEase was told, for its end
 	// to follow (scrobble.go); zero when none.
 	scrobbleStart music.ScrobblePlay
@@ -395,6 +396,13 @@ type app struct {
 // post runs fn on the main thread and redraws both windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
+	if a.testMain != nil {
+		a.testMain(func() {
+			fn()
+			a.redraw()
+		})
+		return
+	}
 	if a.win == nil {
 		return
 	}

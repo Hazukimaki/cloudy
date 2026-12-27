@@ -1,10 +1,14 @@
 package plugin
 
 import (
+	"crypto/aes"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +162,156 @@ func TestDevNetEaseMultiOperateAnswered(t *testing.T) {
 	}
 	if !res.OK || res.BizID != "99001" || res.Playback == nil || res.Playback.Play == nil || res.Playback.Play.Song != "300" {
 		t.Fatalf("operate: got %+v, want it done", res)
+	}
+}
+
+// Only room history visible to the signed-in viewer crosses the plugin boundary.
+func TestDevNetEaseMultiChat(t *testing.T) {
+	answerOffline(t, netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"interfacepc.music.163.com/eapi/listen/together/multi/match/msg/history": `{"code":200,"data":{"records":[
+		{"sendUid":"7","sendTime":5,"msgType":2,"nickname":"Lin","avatarUrl":"http://p1.music.126.net/a.jpg","resourceInfo":{"title":"Rain","artistName":["Lin"]}},
+		{"sendUid":8,"sendTime":3,"msgType":1,"interactType":5,"onlyCanSeeUserIds":[12345],"resourceInfo":{"title":"Rain"},"imChatRoomMsgBody":{"mainStateText":"红心了你推荐的歌曲","mainStateUids":[99999]}},
+		{"sendUid":8,"sendTime":3,"msgType":1},
+		{"sendTime":6,"msgType":3,"imChatRoomMsgBody":{"text":"欢迎来到房间"}},
+		{"sendUid":8,"sendTime":1,"onlyCanSeeUserIds":[12346]},
+		{"sendUid":8,"sendTime":2,"roomId":"other"}],"page":{"more":true,"cursor":"older"}}}`,
+	})
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	page, err := p.Ext().MultiTogether.(music.MultiChat).MsgHistory(t.Context(), "room-1", "", "12345")
+	if err != nil || !page.More || page.Cursor != "older" || len(page.Messages) != 3 ||
+		page.Messages[0].UID != "8" || page.Messages[0].Text != "红心了歌曲 Rain" ||
+		page.Messages[1].Type != 2 || page.Messages[1].Name != "Lin" || page.Messages[1].ImageURL != "https://p1.music.126.net/a.jpg" || !strings.Contains(page.Messages[1].Text, "Rain") ||
+		page.Messages[2].UID != "0" || page.Messages[2].Type != 3 || page.Messages[2].Text != "欢迎来到房间" {
+		t.Fatalf("history: %+v, %v", page, err)
+	}
+}
+
+// REMOVE requires a request ID and accepts bare success replies, never an explicit rejection.
+func TestDevNetEaseMultiRemove(t *testing.T) {
+	checkMultiAcknowledgement(t, music.MultiOpRemove, true)
+}
+
+// A personal heart needs a zero code even when the server says result:true.
+func TestDevNetEaseMultiRedHeart(t *testing.T) {
+	checkMultiAcknowledgement(t, music.MultiOpRedHeart, false)
+}
+
+func checkMultiAcknowledgement(t *testing.T, kind string, resultAlone bool) {
+	t.Helper()
+	const endpoint = "interfacepc.music.163.com/eapi/listen/together/multi/match/song/operate"
+	answers := netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"ac.dun.163yun.com/v3/b":              `null([200,"x","token"]);`,
+	}
+	answerOffline(t, answers)
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	op := music.MultiSongOp{Type: kind, Song: "300", BizID: "99001"}
+	for _, tc := range []struct {
+		data string
+		ok   bool
+	}{
+		{`{"failedCode":0}`, true}, {`{"result":true}`, resultAlone},
+		{`{"failedCode":0,"result":true}`, true}, {`{"failedCode":400}`, false}, {`null`, false},
+		{`{"failedCode":0,"result":false}`, false}, {`{"result":false}`, false}, {`{}`, false},
+	} {
+		answers[endpoint] = `{"code":200,"data":` + tc.data + `}`
+		res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op)
+		if err != nil || res.OK != tc.ok || res.Playback != nil {
+			t.Fatalf("%s %s: %+v, %v", kind, tc.data, res, err)
+		}
+	}
+	for _, invalid := range []string{"", "  "} {
+		op.BizID = invalid
+		if _, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", op); !errors.Is(err, music.ErrUnavailable) {
+			t.Fatalf("%s with bizId %q: %v", kind, invalid, err)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A withdrawal names a pending request with operation 7.
+func TestDevNetEaseMultiRemoveRequest(t *testing.T) {
+	checkMultiRequest(t, music.MultiOpRemove, 7)
+}
+
+// A personal save names the current request with operation 5, not a room vote.
+func TestDevNetEaseMultiRedHeartRequest(t *testing.T) {
+	checkMultiRequest(t, music.MultiOpRedHeart, 5)
+}
+
+func checkMultiRequest(t *testing.T, kind string, code int) {
+	t.Helper()
+	const operatePath = "/eapi/listen/together/multi/match/song/operate"
+	var gotPayload string
+	base := netAnswers{
+		"music.163.com/api/nuser/account/get": `{"code":200,"profile":{"userId":12345,"nickname":"Me"}}`,
+		"ac.dun.163yun.com/v3/b":              `null([200,"x","token"]);`,
+	}
+	answerOffline(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != operatePath {
+			return base.RoundTrip(req)
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		vals, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, err
+		}
+		enc, err := hex.DecodeString(vals.Get("params"))
+		if err != nil || len(enc) == 0 || len(enc)%aes.BlockSize != 0 {
+			return nil, fmt.Errorf("invalid eapi params len=%d err=%v", len(enc), err)
+		}
+		block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
+		if err != nil {
+			return nil, err
+		}
+		plain := make([]byte, len(enc))
+		for i := 0; i < len(enc); i += aes.BlockSize {
+			block.Decrypt(plain[i:i+aes.BlockSize], enc[i:i+aes.BlockSize])
+		}
+		pad := int(plain[len(plain)-1])
+		if pad <= 0 || pad > aes.BlockSize || pad > len(plain) {
+			return nil, fmt.Errorf("invalid pkcs7 pad=%d", pad)
+		}
+		parts := strings.Split(string(plain[:len(plain)-pad]), "-36cd479b6b5-")
+		if len(parts) < 2 {
+			return nil, fmt.Errorf("unexpected eapi payload: %q", string(plain[:len(plain)-pad]))
+		}
+		gotPayload = parts[1]
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"code":200,"data":{"failedCode":0}}`)),
+			Request:    req,
+		}, nil
+	}))
+	p := devNetEase(t)
+	devNetEaseSignIn(t, p)
+	res, err := p.Ext().MultiTogether.Operate(t.Context(), "room-1", music.MultiSongOp{Type: kind, Song: "300", BizID: "99001"})
+	if err != nil || !res.OK {
+		t.Fatalf("wrong %s result: %+v, %v", kind, res, err)
+	}
+	var op struct {
+		Operate    int    `json:"operate"`
+		SongID     int64  `json:"songId"`
+		RoomID     string `json:"roomId"`
+		BizID      string `json:"bizId"`
+		CheckToken string `json:"checkToken"`
+	}
+	if err := json.Unmarshal([]byte(gotPayload), &op); err != nil {
+		t.Fatalf("unmarshal decrypted eapi payload %q: %v", gotPayload, err)
+	}
+	if op.Operate != code || op.SongID != 300 || op.RoomID != "room-1" || op.BizID != "99001" || op.CheckToken != "token" {
+		t.Fatalf("%s request = %+v", kind, op)
 	}
 }
 

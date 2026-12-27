@@ -60,6 +60,81 @@ func (f *fakeMultiAPI) Leave(_ context.Context, room string) error {
 	return nil
 }
 
+// A delayed heart must not follow the same song into a different request or outlive a stopped room.
+func TestMultiSessionRedHeart(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "300", BizID: "new"}
+	api := &fakeMultiAPI{state: music.MultiRoomState{Room: &music.MultiRoom{ID: "r"}, Playback: &music.MultiRoomPlayback{Play: &cur}}}
+	s := NewMulti(api, "me", time.Now)
+	if _, _, ok, err := s.Restore(); !ok || err != nil {
+		t.Fatal("restore", err)
+	}
+	stop := make(chan struct{})
+	s.RedHeart(t.Context(), stop, "r", "300", "old")
+	s.RedHeart(t.Context(), stop, "other", "300", "new")
+	s.RedHeart(t.Context(), stop, "r", "301", "new")
+	close(stop)
+	s.RedHeart(t.Context(), stop, "r", "300", "new")
+	if len(api.ops) != 0 {
+		t.Fatal("stale activities", api.ops)
+	}
+	api.opRes = music.MultiSongOpResult{OK: false, Playback: &music.MultiRoomPlayback{Play: &music.MultiRoomSong{Song: "301", BizID: "other"}}}
+	s.RedHeart(t.Context(), nil, "r", "300", "new")
+	if song, _, _ := s.Position(); song != "300" || len(api.ops) != 1 || api.ops[0].Type != music.MultiOpRedHeart {
+		t.Fatal("activity changed playback or was lost", song, api.ops)
+	}
+}
+
+// A new ownership or system flag must reach the UI even if neither song nor request ID changed.
+func TestMultiSessionRequestOwnerChanged(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "1", BizID: "now"}
+	entry := music.MultiRoomSong{Song: "2", BizID: "request", RcmdUID: "me"}
+	api := &fakeMultiAPI{state: music.MultiRoomState{
+		Room:     &music.MultiRoom{ID: "room"},
+		Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{entry}},
+	}}
+	s := NewMulti(api, "me", time.Now)
+	if _, _, ok, err := s.Restore(); err != nil || !ok {
+		t.Fatal("restore", err)
+	}
+	entry.System = true
+	api.beat.Playback = &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{entry}}
+	f, err := s.Poll()
+	if err != nil || f == nil || !f.ListChanged || len(f.Next) != 1 || !f.Next[0].System {
+		t.Fatalf("changed request not delivered: %+v, %v", f, err)
+	}
+}
+
+// Heartbeats omit inline RcmdName while status responses include it; alternating
+// between them must not emit spurious ListChanged updates.
+func TestMultiSessionIgnoresRcmdNameFlicker(t *testing.T) {
+	cur := music.MultiRoomSong{Song: "1", BizID: "now", RcmdUID: "1", RcmdName: "房主"}
+	withName := music.MultiRoomSong{Song: "2", BizID: "b2", RcmdUID: "1", RcmdName: "房主"}
+	withoutName := music.MultiRoomSong{Song: "2", BizID: "b2", RcmdUID: "1"}
+	api := &fakeMultiAPI{
+		state: music.MultiRoomState{
+			Room:     &music.MultiRoom{ID: "room"},
+			Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{withName}, PlayedMS: 1000, DurationMS: 180000, Version: 1},
+		},
+		beat: music.MultiRoomBeat{
+			NextMS:   2000,
+			Playback: &music.MultiRoomPlayback{Play: &cur, Next: []music.MultiRoomSong{withoutName}, PlayedMS: 1000, DurationMS: 180000, Version: 1},
+		},
+	}
+	s := NewMulti(api, "1", func() time.Time { return time.Unix(1700000000, 0) })
+	if _, _, ok, err := s.Restore(); err != nil || !ok {
+		t.Fatal("restore", err)
+	}
+	if f, err := s.Poll(); err != nil || f != nil {
+		t.Fatalf("heartbeat omitting RcmdName emitted follow %+v, err=%v", f, err)
+	}
+	// Refresh honors a cancelled context rather than hanging.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Refresh(ctx); err == nil {
+		t.Fatal("Refresh ignored cancelled context")
+	}
+}
+
 // Creating a multi-person room attaches its playback and tracks queue/song updates on poll.
 func TestMultiSessionCreatePollAndEnd(t *testing.T) {
 	now := time.Unix(1700000000, 0)
