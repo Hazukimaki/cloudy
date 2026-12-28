@@ -82,7 +82,7 @@ func (a *app) togetherStartView(ink paneInk) {
 				})
 			})
 		})
-		a.togetherFriends(ink)
+		a.togetherFriends(ink, false)
 		menuLine(ink)
 		a.menuRow(menuAction{label: "复制邀请链接", icon: iconLink}, false, true, ink).OnClick(func() {
 			if t.busy != "" {
@@ -132,26 +132,99 @@ func togetherBusy(ink paneInk, msg string) {
 	ui.Text(msg).Style(s.FontSize(12), s.TextColor(ink.muted), s.Padding(8, 10, 0, 10))
 }
 
-// togetherFriends lists those the listener talks to in private messages,
-// to invite: NetEase sends them the invitation.
-func (a *app) togetherFriends(ink paneInk) {
-	t := &a.together
-	when(func() bool { return len(t.friends) > 0 }, func() {
-		ui.Text("邀请好友").Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Padding(6, 10, 4, 10))
+// memberAvatarButton renders a circular avatar that opens the user's profile
+// when clicked.
+func (a *app) memberAvatarButton(u music.User, size float32, bg s.Color, tip string) ui.Element {
+	name := strings.TrimSpace(u.Name)
+	if name == "" {
+		name = "用户 " + u.ID
+	}
+	if tip == "" {
+		tip = "进入 " + name + " 的主页"
+	}
+	b := ui.ButtonBase().FocusRing(false).Label("查看 "+name+" 的主页").Tooltip(tip).
+		Style(square(size), s.Radius(999), s.Shrink(0), centered, s.Hover(s.Opacity(0.86)), a.pressTo(0.94), turnCard).
+		OnClick(func() { a.openUserProfile(u.ID) })
+	return b.Children(func() {
+		a.avatar(just(u.ImageURL), size, bg)
 	})
-	ui.For(now(func() []music.User { return t.friends }), func(u music.User) string { return u.ID }, func(u music.User) {
-		ui.Row().Style(s.Height(44), s.Shrink(0), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(14), s.Align(s.Center)).Children(func() {
-			a.avatar(just(u.ImageURL), 28, ink.hover)
-			ui.Text(u.Name).Style(s.FontSize(13), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
-			type at struct{ done, busy bool }
-			by(func() at { return at{t.invited[u.ID], t.busy != ""} }, func(is at) {
-				label := "邀请"
-				if is.done {
-					label = "已邀请"
-				}
-				settingAction(ink, pal.accent, label, nil, is.done || is.busy, false).OnClick(func() { a.togetherInvite(u.ID) })
+}
+
+// togetherFriends lists friends the listener can invite: mutual follows and
+// private-message contacts. Inside an active room (collapsible=true), it starts
+// folded so the room queue stays uncluttered.
+func (a *app) togetherFriends(ink paneInk, collapsible bool) {
+	t := &a.together
+	body := func() {
+		when(func() bool { return len(t.friends) > 5 }, func() {
+			q := a.typed(func() *string { return &t.friendsQuery })
+			ui.Row().Style(s.Height(32), s.Shrink(0), s.Margin(2, 2, 4, 2), s.PaddingX(10), s.Gap(7), s.Radius(14), s.Align(s.Center), s.Background(ink.hover)).Children(func() {
+				ui.Icon(iconSearch).Style(square(13), s.TextColor(ink.muted))
+				ui.TextInputBase(q).Placeholder("搜索好友").Label("搜索好友").Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5))
+				ui.Show(func() bool { return q.Get() != "" }, func() {
+					iconButton(iconX, 11, ink.muted, "清除搜索").Style(square(20)).OnClick(func() { q.Set("") })
+				})
 			})
 		})
+		rows := func() {
+			filtered := now(func() []music.User { return filterFriends(t.friends, t.friendsQuery) })
+			when(func() bool { return len(filtered()) == 0 && strings.TrimSpace(t.friendsQuery) != "" }, func() {
+				ui.Text("没有找到好友").Style(s.FontSize(12), s.TextColor(ink.muted), s.Padding(8, 10))
+			})
+			ui.For(filtered, func(u music.User) string { return u.ID }, func(u music.User) {
+				ui.Row().Style(s.Height(44), s.Shrink(0), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(14), s.Align(s.Center)).Children(func() {
+					a.memberAvatarButton(u, 28, ink.hover, u.Name+" · 点击进入主页")
+					ui.Text(u.Name).Style(s.FontSize(13), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+					type at struct{ inRoom, done, busy bool }
+					by(func() at { return at{a.togetherMultiInRoom(u.ID), t.invited[u.ID], t.busy != ""} }, func(is at) {
+						switch {
+						case is.inRoom:
+							ui.Text("已在房间").Style(s.FontSize(12), s.TextColor(ink.muted), s.Padding(0, 6))
+						default:
+							label := "邀请"
+							if is.done {
+								label = "已邀请"
+							}
+							settingAction(ink, pal.accent, label, nil, is.done || is.busy, false).OnClick(func() { a.togetherInvite(u.ID) })
+						}
+					})
+				})
+			})
+		}
+		if collapsible {
+			rows()
+		} else {
+			ui.ScrollView().Scrollbars(false).Style(s.MaxHeight(220), s.Gap(2)).Children(rows)
+		}
+	}
+
+	when(func() bool { return len(t.friends) > 0 }, func() {
+		if !collapsible {
+			ui.Text(now(func() string { return fmt.Sprintf("邀请好友 (%d)", len(t.friends)) })).
+				Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Padding(6, 10, 4, 10))
+			body()
+			return
+		}
+		expanded := func() bool { return t.friendsOpen }
+		open := a.chatTransition(expanded, motionLand, motionFast)
+		ui.ButtonBase().FocusRing(false).Expanded(now(expanded)).Label(now(func() string {
+			if t.friendsOpen {
+				return "收起邀请好友"
+			}
+			return "展开邀请好友"
+		})).Style(s.Height(36), s.Shrink(0), s.Margin(6, 0, 2, 0), s.PaddingX(10), s.Gap(6), s.Radius(14), s.Align(s.Center),
+			s.Background(s.Transparent), s.Hover(s.Background(ink.hover)), s.Pressed(s.Background(ink.press)), turnColors).
+			OnClick(func() {
+				t.friendsOpen = !t.friendsOpen
+				if !t.friendsOpen {
+					t.friendsQuery = ""
+				}
+			}).Children(func() {
+			ui.Text(now(func() string { return fmt.Sprintf("邀请好友 (%d)", len(t.friends)) })).
+				Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Grow(1), s.TextAlign(s.Start))
+			ui.Icon(iconDown).Style(square(13), s.TextColor(ink.muted), s.Shrink(0), s.Rotate(func() float32 { return 180 * open() }))
+		})
+		when(expanded, body)
 	})
 }
 
@@ -163,7 +236,11 @@ func (a *app) togetherSeats(ink paneInk, joined bool) {
 		gap = 0
 	}
 	ui.Row().Style(s.Padding(26, 0, 12, 0), s.Gap(gap), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-		a.avatar(a.myImage, 46, ink.hover)
+		if a.profile != nil && a.profile.ID != "" {
+			a.memberAvatarButton(music.User{ID: a.profile.ID, Name: a.profile.Name, ImageURL: a.profile.ImageURL}, 46, ink.hover, "进入我的主页")
+		} else {
+			a.avatar(a.myImage, 46, ink.hover)
+		}
 		if !joined {
 			ui.Box().Style(square(46), s.Radius(999), s.BorderWidth(1.5), s.BorderColor(ink.faint), centered, s.Shrink(0)).Children(func() {
 				ui.Icon(iconPlus).Style(square(18), s.TextColor(ink.faint))
@@ -171,7 +248,16 @@ func (a *app) togetherSeats(ink paneInk, joined bool) {
 			return
 		}
 		ui.Box().Style(s.Margin(0, 0, 0, -12), s.Shrink(0)).Children(func() {
-			a.avatar(a.partnerImage, 46, ink.hover)
+			by(func() music.User {
+				u, _ := a.togetherPartner()
+				return u
+			}, func(other music.User) {
+				if other.ID != "" {
+					a.memberAvatarButton(other, 46, ink.hover, a.togetherPartnerName()+" · 点击进入主页")
+				} else {
+					a.avatar(a.partnerImage, 46, ink.hover)
+				}
+			})
 		})
 	})
 }
@@ -189,7 +275,7 @@ func (a *app) togetherWaitView(ink paneInk) {
 			settingAction(ink, pal.accent, "复制", nil, false, false).OnClick(a.togetherCopyLink)
 		})
 		ui.Box().Style(s.Height(8))
-		a.togetherFriends(ink)
+		a.togetherFriends(ink, false)
 		menuLine(ink)
 		a.menuRow(menuAction{label: "取消", icon: iconX, danger: true}, false, true, ink).OnClick(a.togetherLeave)
 	})
@@ -234,15 +320,21 @@ func (a *app) togetherRoomView(ink paneInk) {
 func (a *app) togetherMultiSeats(ink paneInk) {
 	t := &a.together
 	ui.Row().Style(s.Padding(22, 0, 10, 0), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-		a.avatar(a.myImage, 42, ink.hover)
+		if a.profile != nil && a.profile.ID != "" {
+			a.memberAvatarButton(music.User{ID: a.profile.ID, Name: a.profile.Name, ImageURL: a.profile.ImageURL}, 42, ink.hover, "进入我的主页")
+		} else {
+			a.avatar(a.myImage, 42, ink.hover)
+		}
 		type seats struct {
 			peers        [3]music.User
 			shown, extra int
 		}
 		by(func() seats {
 			var visible seats
-			visible.shown = copy(visible.peers[:], a.togetherMultiPeers())
-			visible.extra = max(t.mroom.OnlineCount-1-visible.shown, 0)
+			peers := a.togetherMultiPeers()
+			visible.shown = copy(visible.peers[:], peers)
+			totalPeers := max(t.mroom.OnlineCount-1, len(peers))
+			visible.extra = max(totalPeers-visible.shown, 0)
 			return visible
 		}, func(visible seats) {
 			if visible.shown == 0 {
@@ -253,15 +345,113 @@ func (a *app) togetherMultiSeats(ink paneInk) {
 			}
 			for _, u := range visible.peers[:visible.shown] {
 				ui.Box().Style(square(45), s.Radius(999), s.Margin(0, 0, 0, -11), s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
-					a.avatar(just(u.ImageURL), 42, ink.hover)
+					a.memberAvatarButton(u, 42, ink.hover, u.Name+" · 点击进入主页")
 				})
 			}
 			if extra := visible.extra; extra > 0 {
-				ui.Box().Style(square(42), s.Radius(999), s.Margin(0, 0, 0, -10), s.Background(ink.hover),
-					s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0)).Children(func() {
+				ui.ButtonBase().FocusRing(false).Label("查看全部成员").Tooltip("查看当前一起听的成员").
+					Style(square(42), s.Radius(999), s.Margin(0, 0, 0, -10), s.Background(ink.hover),
+						s.BorderWidth(1.5), s.BorderColor(ink.line), centered, s.Shrink(0),
+						s.Hover(s.Background(ink.press)), a.pressTo(0.94), turnCard).
+					OnClick(func() {
+						t.chat.tab = 2
+						a.refreshMultiMembers(false)
+					}).Children(func() {
 					ui.Text(fmt.Sprintf("+%d", extra)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted))
 				})
 			}
+		})
+	})
+}
+
+// roomTabs switches between the queue, room chat (when supported), and current
+// room members. Tab 0 = queue, tab 1 = chat, tab 2 = members.
+func (a *app) roomTabs() {
+	c := &a.together.chat
+	ui.Row().Style(s.Justify(s.Center), s.Shrink(0), s.Margin(0, 0, 10, 0)).Children(func() {
+		type tabKey struct {
+			chatOK bool
+			unread int
+		}
+		by(func() tabKey { return tabKey{chatOK: !c.unsupported, unread: min(c.unread, 100)} }, func(k tabKey) {
+			if k.chatOK {
+				a.segmented(func() int { return c.tab }, func(i int) {
+					c.tab = i
+					switch i {
+					case 1:
+						c.unread = 0
+						a.refreshRoomHistory(time.Now())
+					case 2:
+						a.refreshMultiMembers(false)
+					}
+				}, "队列", chatTabLabel(k.unread), "成员")
+				return
+			}
+			a.segmented(func() int {
+				if c.tab == 2 {
+					return 1
+				}
+				return 0
+			}, func(i int) {
+				if i == 1 {
+					c.tab = 2
+					a.refreshMultiMembers(false)
+				} else {
+					c.tab = 0
+				}
+			}, "队列", "成员")
+		})
+	})
+}
+
+// roomMembersView lists everyone currently listening in the multi-person room,
+// with clickable avatars to visit their profile pages.
+func (a *app) roomMembersView(ink paneInk) {
+	t := &a.together
+	ui.ScrollView().Scrollbars(false).Style(
+		s.MaxHeight(a.roomBodyHeight),
+		s.Padding(0, 14, 4, 14),
+		s.Gap(2),
+	).Children(func() {
+		ui.Row().Style(s.Shrink(0), s.Padding(4, 10, 4, 10), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(now(func() string {
+				members := a.togetherMultiAllMembers()
+				n := max(t.mroom.OnlineCount, len(members), 1)
+				return fmt.Sprintf("正在一起听 (%d 人)", n)
+			})).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(ink.muted), s.Grow(1))
+			when(func() bool {
+				_, ok := accountExtensions().MultiTogether.(music.MultiMembers)
+				return ok
+			}, func() {
+				iconButton(iconRefresh, 13, ink.muted, "刷新成员列表").Style(square(24)).
+					Disabled(now(func() bool { return t.mmembersAsking })).
+					OnClick(func() { a.refreshMultiMembers(true) })
+			})
+		})
+		ui.For(now(a.togetherMultiAllMembers), func(u music.User) string { return u.ID }, func(u music.User) {
+			name := strings.TrimSpace(u.Name)
+			if name == "" {
+				name = "听众 " + u.ID
+			}
+			isHost := t.mroom.Creator != "" && u.ID == t.mroom.Creator
+			isSelf := a.profile != nil && u.ID == a.profile.ID
+			ui.Row().Style(s.Height(48), s.Shrink(0), s.Padding(0, 6, 0, 10), s.Gap(10), s.Radius(14), s.Align(s.Center),
+				s.Hover(s.Background(ink.hover)), turnColors).Children(func() {
+				a.memberAvatarButton(u, 32, ink.hover, name+" · 点击进入主页")
+				ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(name).Style(s.FontSize(13), s.FontWeight(500), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+					if isHost {
+						ui.Text("房主").Style(s.FontSize(10.5), s.FontWeight(600), s.Padding(2, 6), s.Radius(999),
+							s.Background(pal.accent.Alpha(0.14)), s.TextColor(pal.accent), s.Shrink(0))
+					}
+					if isSelf {
+						ui.Text("我").Style(s.FontSize(10.5), s.Padding(2, 6), s.Radius(999),
+							s.Background(ink.hover), s.TextColor(ink.muted), s.Shrink(0))
+					}
+				})
+				iconButton(iconForward, 13, ink.muted, "进入 "+name+" 的主页").Style(square(28)).
+					OnClick(func() { a.openUserProfile(u.ID) })
+			})
 		})
 	})
 }
@@ -297,13 +487,21 @@ func (a *app) togetherMultiRoomView(ink paneInk) {
 		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.TextAlign(s.Center), s.Margin(0, 0, 10, 0))
 	})
 
-	when(func() bool { return !t.chat.unsupported }, func() {
-		a.roomChatTabs()
-	})
-	when(func() bool { return t.chat.tab == 1 }, func() {
-		a.roomChatView(ink)
-	}, func() {
-		a.roomQueueView(ink, tick)
+	a.roomTabs()
+	by(func() int {
+		if t.chat.tab == 1 && t.chat.unsupported {
+			return 0
+		}
+		return t.chat.tab
+	}, func(tab int) {
+		switch tab {
+		case 1:
+			a.roomChatView(ink)
+		case 2:
+			a.roomMembersView(ink)
+		default:
+			a.roomQueueView(ink, tick)
+		}
 	})
 	ui.Column().Style(s.Padding(0, 14, 16, 14), s.Gap(2), s.Shrink(0)).Children(func() {
 		menuLine(ink)
@@ -315,7 +513,7 @@ func (a *app) roomQueueView(ink paneInk, tick func() int) {
 	t := &a.together
 	// Scroll the variable-length room body so small windows always keep the
 	// header and the leave action visible.
-	ui.ScrollView().Style(
+	ui.ScrollView().Scrollbars(false).Style(
 		s.MaxHeight(a.roomBodyHeight),
 		s.Padding(0, 14, 4, 14),
 		s.Gap(2),
@@ -461,7 +659,7 @@ func (a *app) roomQueueView(ink paneInk, tick func() int) {
 			})
 		})
 
-		a.togetherFriends(ink)
+		a.togetherFriends(ink, true)
 	})
 }
 

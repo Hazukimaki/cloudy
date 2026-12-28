@@ -758,6 +758,18 @@ type MultiQueue interface {
 	WaitList(ctx context.Context, room string) ([]MultiRoomSong, error)
 }
 
+// MultiFriends is optional: sources that know mutual friends for Listen
+// Together invitations can return them directly.
+type MultiFriends interface {
+	Friends(ctx context.Context) ([]User, error)
+}
+
+// MultiMembers is optional: sources whose status only carries a subset of room
+// listeners can return the full active member list.
+type MultiMembers interface {
+	Members(ctx context.Context, room string) ([]User, error)
+}
+
 // MultiChatMessage identifies one room event by sender and millisecond timestamp.
 type MultiChatMessage struct {
 	UID      string `json:"uid"`

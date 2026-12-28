@@ -118,6 +118,11 @@ export const cloudy = {
       note("multiWaitList", {room});
       return [{song: "20", bizId: "b20", rcmdUid: "2", rcmdName: "Friend"}, {song: "30", bizId: "b30", system: true}];
     },
+    friends: () => [{id: "2", name: "Friend", imageUrl: "https://example.com/2.jpg"}],
+    members: ({room}) => {
+      note("multiMembers", {room});
+      return [{id: "1", name: "Me"}, {id: "2", name: "Friend"}];
+    },
     operate: ({room, op}) => {
       note("multiOperate", {room, op});
       return {ok: true, message: "ok", bizId: "b99", nextAddMs: 2000, playback: {play: {song: op.song, bizId: "b99"}, version: 5}};
@@ -298,6 +303,14 @@ func TestMultiTogetherGroup(t *testing.T) {
 	if err != nil || len(waitList) != 2 || waitList[0].Song != "20" || waitList[0].RcmdName != "Friend" || !waitList[1].System {
 		t.Fatal(waitList, err)
 	}
+	friends, err := m.(music.MultiFriends).Friends(ctx)
+	if err != nil || len(friends) != 1 || friends[0].ID != "2" {
+		t.Fatal(friends, err)
+	}
+	members, err := m.(music.MultiMembers).Members(ctx, "mr1")
+	if err != nil || len(members) != 2 || members[1].ID != "2" {
+		t.Fatal(members, err)
+	}
 	opRes, err := m.Operate(ctx, "mr1", music.MultiSongOp{Type: music.MultiOpAdd, Song: "300"})
 	if err != nil || !opRes.OK || opRes.BizID != "b99" || opRes.Playback == nil || opRes.Playback.Version != 5 {
 		t.Fatal(opRes, err)
@@ -309,6 +322,7 @@ func TestMultiTogetherGroup(t *testing.T) {
 	want := []string{
 		`multiInvite {"room":"mr1","users":["3","4"]}`,
 		`multiWaitList {"room":"mr1"}`,
+		`multiMembers {"room":"mr1"}`,
 		`multiOperate {"room":"mr1","op":{"type":"ADD","song":"300"}}`,
 		`multiLeave {"room":"mr1"}`,
 	}

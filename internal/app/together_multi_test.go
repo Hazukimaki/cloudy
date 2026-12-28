@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -1068,6 +1069,8 @@ func TestTogetherMultiSongRequesterDisplay(t *testing.T) {
 
 	s := &a.together
 	s.in, s.multi, s.open = true, true, true
+	s.since = time.Now().Add(-15 * time.Minute)
+	s.songs = 4
 	s.since = time.Now().Add(-2 * time.Minute)
 	s.mroom = together.MultiRoom{
 		ID: "mr-rcmd", Creator: "1", OnlineCount: 2,
@@ -1335,5 +1338,227 @@ func TestTogetherSignedInRestoresMultiBeforeTwoPerson(t *testing.T) {
 	}
 	if room, ok := a.together.ms.Room(); !ok || room.ID != "mr-restore" {
 		t.Fatalf("multi session room = %+v (ok=%v), want mr-restore", room, ok)
+	}
+}
+
+// friendsOf keeps all non-system conversation contacts instead of capping at
+// four, and mergeFriends deduplicates across mutual follows and conversations.
+func TestTogetherFriendsUncappedAndMerge(t *testing.T) {
+	var convs []music.Conversation
+	for i := 1; i <= 8; i++ {
+		convs = append(convs, music.Conversation{
+			User: music.User{ID: fmt.Sprintf("%d", 100+i), Name: fmt.Sprintf("好友%d", i)},
+		})
+	}
+	convs = append(convs, music.Conversation{User: music.User{ID: "1", Name: "系统", System: true}})
+	got := friendsOf(convs)
+	if len(got) != 8 {
+		t.Fatalf("friendsOf returned %d users, want all 8 non-system users", len(got))
+	}
+	merged := mergeFriends("101",
+		[]music.User{{ID: "200", Name: "互关A"}, {ID: "102", Name: "好友2", ImageURL: "https://img/2.jpg"}},
+		got,
+	)
+	// 101 (self) excluded; 102 deduplicated; 200 + 7 remaining = 8.
+	if len(merged) != 8 || merged[0].ID != "200" || merged[1].ID != "102" || merged[1].ImageURL != "https://img/2.jpg" {
+		t.Fatalf("unexpected merged friends: %+v", merged)
+	}
+	if filtered := filterFriends(merged, "互关"); len(filtered) != 1 || filtered[0].ID != "200" {
+		t.Fatalf("filterFriends = %+v", filtered)
+	}
+}
+
+// Inside a multi-person room, 邀请好友 starts collapsed by default and expands
+// on click to reveal all friends (with search when >5) and marks room members.
+func TestTogetherMultiFriendsCollapsedByDefault(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Motion = "off"
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	s := &a.together
+	s.in, s.multi, s.open = true, true, true
+	s.since = time.Now().Add(-15 * time.Minute)
+	s.songs = 4
+	s.mroom = together.MultiRoom{
+		ID: "mr-friends", Creator: "2", OnlineCount: 3,
+		Members: []music.User{
+			{ID: "2", Name: "房主"},
+			{ID: "1", Name: "我"},
+			{ID: "10", Name: "已在房好友"},
+		},
+		Permission: music.MultiRoomPermission{AddSong: true, TopSong: true},
+	}
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	s.mtracks = map[string]music.Track{"1": privateSong("1", "正在播放")}
+	a.pl.Cue([]music.Track{s.mtracks["1"]})
+	s.friends = []music.User{{ID: "10", Name: "已在房好友"}}
+	for i := 1; i <= 6; i++ {
+		s.friends = append(s.friends, music.User{ID: fmt.Sprintf("%d", 20+i), Name: fmt.Sprintf("好友%d", i)})
+	}
+
+	tt := ui.NewTester(a.view, 900, 680)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Collapsed by default: search box and friend entries are not rendered.
+	if _, ok := tt.Find("搜索好友"); ok {
+		t.Fatal("invite friends should be collapsed by default inside a room")
+	}
+	if _, ok := tt.Find("展开邀请好友"); !ok {
+		t.Fatalf("missing collapse toggle button: %q", tt.Texts())
+	}
+
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		save := func(name string, dark bool) {
+			tt.SetDark(dark)
+			a.redraw()
+			tt.Advance(time.Second)
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("together-queue-collapsed-light.png", false)
+		save("together-queue-collapsed-dark.png", true)
+		tt.SetDark(false)
+		a.redraw()
+		tt.Frame()
+	}
+
+	// Expand on click: search input and friend rows appear, and room member is marked.
+	if err := tt.Click("展开邀请好友"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !s.friendsOpen {
+		t.Fatal("expected friendsOpen=true after clicking toggle")
+	}
+	if _, ok := tt.Find("搜索好友"); !ok {
+		t.Fatal("expected search input when >5 friends are expanded")
+	}
+	if _, ok := tt.Find("好友6"); !ok {
+		t.Fatalf("expected all friends beyond 4 to be visible: %q", tt.Texts())
+	}
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "together-friends-expanded-light.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+
+	// Collapse again clears query and hides list.
+	if err := tt.Click("收起邀请好友"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if s.friendsOpen {
+		t.Fatal("expected friendsOpen=false after collapsing")
+	}
+	if _, ok := tt.Find("搜索好友"); ok {
+		t.Fatal("expected friends list to hide after collapsing")
+	}
+}
+
+// The 成员 tab lists all current room listeners (host first) and clicking a
+// member's avatar closes the room panel and opens their profile page.
+func TestTogetherMultiMembersTabAndAvatarOpensProfile(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Motion = "off"
+	a.profile = &music.Account{ID: "1", Name: "我"}
+	a.nowPlaying = true
+	s := &a.together
+	s.in, s.multi, s.open = true, true, true
+	s.since = time.Now().Add(-15 * time.Minute)
+	s.songs = 4
+	s.mroom = together.MultiRoom{
+		ID: "mr-members", Creator: "2", OnlineCount: 5,
+		Members: []music.User{
+			{ID: "3", Name: "听众乙"},
+			{ID: "2", Name: "房主甲"},
+			{ID: "1", Name: "我"},
+			{ID: "4", Name: "听众丙"},
+			{ID: "5", Name: "听众丁"},
+		},
+		Permission: music.MultiRoomPermission{AddSong: true, TopSong: true},
+	}
+	s.mcur = music.MultiRoomSong{Song: "1", BizID: "b1"}
+	s.mtracks = map[string]music.Track{"1": privateSong("1", "正在播放")}
+	a.pl.Cue([]music.Track{s.mtracks["1"]})
+
+	// Host comes first, then self, then remaining members.
+	ordered := a.togetherMultiAllMembers()
+	if len(ordered) != 5 || ordered[0].ID != "2" || ordered[1].ID != "1" {
+		t.Fatalf("unexpected member order: %+v", ordered)
+	}
+
+	tt := ui.NewTester(a.view, 900, 680)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Clicking the +1 overflow badge switches straight to the 成员 tab.
+	if err := tt.Click("查看全部成员"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if s.chat.tab != 2 {
+		t.Fatalf("chat.tab = %d, want 2 (members)", s.chat.tab)
+	}
+	if _, ok := tt.Find("听众丁"); !ok {
+		t.Fatalf("expected 5th member in members tab: %q", tt.Texts())
+	}
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			a.redraw()
+			tt.Advance(time.Second)
+			tt.Frame()
+			name := "together-members-light.png"
+			if dark {
+				name = "together-members-dark.png"
+			}
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tt.Image()); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			f.Close()
+		}
+		tt.SetDark(false)
+		a.redraw()
+		tt.Frame()
+	}
+
+	// Clicking a member's avatar opens their profile page and closes the dialog + Now Playing.
+	if err := tt.Click("查看 听众丁 的主页"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.open {
+		t.Fatal("together dialog should close after navigating to a member profile")
+	}
+	if a.nowPlaying {
+		t.Fatal("Now Playing should close when navigating to a member profile")
+	}
+	if a.route != (route{page: pageUser, ref: accountRef("5")}) {
+		t.Fatalf("route = %+v, want pageUser for 5", a.route)
 	}
 }

@@ -450,6 +450,8 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	a.togetherStop()
 	t.pasting, t.link, t.clip = false, "", ""
 	t.in, t.multi, t.mroom, t.fresh, t.mlocalPaused = true, true, room, true, false
+	t.friendsOpen, t.friendsQuery = false, ""
+	t.mmembers, t.mmembersRoom, t.mmembersAt, t.mmembersAsking = nil, "", time.Time{}, false
 	t.mredHeart = ""
 	t.mcur, t.mqueue = music.MultiRoomSong{}, nil
 	t.musers, t.muserAsked = map[string]music.User{}, map[string]bool{}
@@ -469,6 +471,7 @@ func (a *app) togetherMultiEnter(room together.MultiRoom, follow *together.Multi
 	t.stop = make(chan struct{})
 	go a.togetherMultiLoop(t.gen, t.ms, t.stop)
 	a.roomHistory(false)
+	a.refreshMultiMembers(true)
 	if follow != nil {
 		a.togetherMultiFollow(t.gen, follow, true)
 	}
@@ -519,6 +522,9 @@ func (a *app) togetherMultiPolled(gen int, f *together.MultiFollow, err error, r
 		a.togetherMultiRememberRoom(room)
 		if prevCount <= 1 && room.OnlineCount > 1 {
 			a.say("together", fmt.Sprintf("已有 %d 人一起听", room.OnlineCount))
+		}
+		if room.OnlineCount != prevCount {
+			a.refreshMultiMembers(false)
 		}
 	}
 	if f != nil {
@@ -1103,11 +1109,162 @@ func (a *app) togetherMultiPeers() []music.User {
 		return nil
 	}
 	var out []music.User
-	for _, m := range t.mroom.Members {
+	for _, m := range a.togetherMultiAllMembers() {
 		if a.profile != nil && m.ID == a.profile.ID {
 			continue
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// refreshMultiMembers fetches the full active member list for the current
+// multi-person room when the source implements MultiMembers.
+func (a *app) refreshMultiMembers(force bool) {
+	t := &a.together
+	if !a.inMultiTogether() || t.mroom.ID == "" || t.mmembersAsking {
+		return
+	}
+	mm, ok := accountExtensions().MultiTogether.(music.MultiMembers)
+	if !ok {
+		return
+	}
+	if !force && t.mmembersRoom == t.mroom.ID && time.Since(t.mmembersAt) < 5*time.Second {
+		return
+	}
+	t.mmembersAsking = true
+	gen, roomID := t.gen, t.mroom.ID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		users, err := mm.Members(ctx, roomID)
+		a.post(func() {
+			if gen != a.together.gen || !a.inMultiTogether() || a.together.mroom.ID != roomID {
+				return
+			}
+			a.together.mmembersAsking = false
+			if err != nil {
+				return
+			}
+			a.together.mmembers = users
+			a.together.mmembersRoom = roomID
+			a.together.mmembersAt = time.Now()
+			if a.together.musers == nil {
+				a.together.musers = map[string]music.User{}
+			}
+			for _, u := range users {
+				if u.ID == "" || u.Name == "" {
+					continue
+				}
+				if prev, ok := a.together.musers[u.ID]; ok && u.ImageURL == "" {
+					u.ImageURL = prev.ImageURL
+				}
+				a.together.musers[u.ID] = u
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// togetherMultiAllMembers returns all known active listeners in the current
+// multi-person room, ordered with the host first, then self, then peers.
+func (a *app) togetherMultiAllMembers() []music.User {
+	t := &a.together
+	if !a.inMultiTogether() {
+		return nil
+	}
+	var raw []music.User
+	seen := map[string]int{}
+	add := func(u music.User) {
+		if u.ID == "" {
+			return
+		}
+		if a.profile != nil && u.ID == a.profile.ID {
+			if u.Name == "" {
+				u.Name = a.profile.Name
+			}
+			if u.ImageURL == "" {
+				u.ImageURL = a.profile.ImageURL
+			}
+		}
+		if cached, ok := t.musers[u.ID]; ok {
+			if u.Name == "" {
+				u.Name = cached.Name
+			}
+			if u.ImageURL == "" {
+				u.ImageURL = cached.ImageURL
+			}
+		}
+		if at, ok := seen[u.ID]; ok {
+			if raw[at].Name == "" && u.Name != "" {
+				raw[at].Name = u.Name
+			}
+			if raw[at].ImageURL == "" && u.ImageURL != "" {
+				raw[at].ImageURL = u.ImageURL
+			}
+			return
+		}
+		seen[u.ID] = len(raw)
+		raw = append(raw, u)
+	}
+	if t.mmembersRoom == t.mroom.ID {
+		for _, u := range t.mmembers {
+			add(u)
+		}
+	}
+	for _, u := range t.mroom.Members {
+		add(u)
+	}
+	if a.profile != nil && a.profile.ID != "" {
+		add(music.User{ID: a.profile.ID, Name: a.profile.Name, ImageURL: a.profile.ImageURL})
+	}
+	// Order cleanly: host first, then self, then remaining members in order.
+	creator := t.mroom.Creator
+	selfID := ""
+	if a.profile != nil {
+		selfID = a.profile.ID
+	}
+	out := make([]music.User, 0, len(raw))
+	picked := map[string]bool{}
+	pick := func(id string) {
+		if id == "" || picked[id] {
+			return
+		}
+		if at, ok := seen[id]; ok {
+			picked[id] = true
+			out = append(out, raw[at])
+		}
+	}
+	pick(creator)
+	pick(selfID)
+	for _, u := range raw {
+		if !picked[u.ID] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// togetherMultiInRoom reports whether uid is currently listening in the room.
+func (a *app) togetherMultiInRoom(uid string) bool {
+	if uid == "" || !a.inMultiTogether() {
+		return false
+	}
+	for _, u := range a.togetherMultiAllMembers() {
+		if u.ID == uid {
+			return true
+		}
+	}
+	return false
+}
+
+// openUserProfile closes the Together panel and opens the user's profile page.
+func (a *app) openUserProfile(uid string) {
+	if uid == "" {
+		return
+	}
+	a.together.open = false
+	a.settingsView.open = false
+	a.open(route{page: pageUser, ref: accountRef(uid)})
+	a.redraw()
 }
