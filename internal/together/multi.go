@@ -65,16 +65,20 @@ type MultiSession struct {
 	op sync.Mutex
 
 	// mu guards the fields below.
-	mu         sync.Mutex
-	room       MultiRoom
-	version    int64
-	playSong   string
-	playBizID  string
-	next       []music.MultiRoomSong
-	playPos    time.Duration
-	playDur    time.Duration
-	playAt     time.Time
-	nextStatus time.Time
+	mu                  sync.Mutex
+	room                MultiRoom
+	version             int64
+	playSong            string
+	playBizID           string
+	next                []music.MultiRoomSong
+	preview             []music.MultiRoomSong
+	waitCount           int64
+	haveFullQueue       bool
+	waitListUnsupported bool
+	playPos             time.Duration
+	playDur             time.Duration
+	playAt              time.Time
+	nextStatus          time.Time
 	// beatEvery is the interval requested by the last successful heartbeat.
 	beatEvery time.Duration
 	failures  int
@@ -140,7 +144,7 @@ func (s *MultiSession) Restore() (MultiRoom, *MultiFollow, bool, error) {
 		return MultiRoom{}, nil, false, err
 	}
 	got := s.now()
-	room, f, err := s.takeRoom(gen, st, got, halfRTT(sent, got))
+	room, f, err := s.takeRoom(context.Background(), gen, st, got, halfRTT(sent, got))
 	if err != nil {
 		return MultiRoom{}, nil, false, err
 	}
@@ -166,7 +170,7 @@ func (s *MultiSession) Create(song string, nextSongs []string, played time.Durat
 	}
 	if st.Room != nil && st.Room.ID != "" && !st.Room.Closed {
 		got := s.now()
-		return s.takeRoom(gen, st, got, halfRTT(sent, got))
+		return s.takeRoom(context.Background(), gen, st, got, halfRTT(sent, got))
 	}
 	if err := s.checkGen(gen); err != nil {
 		return MultiRoom{}, nil, err
@@ -180,7 +184,7 @@ func (s *MultiSession) Create(song string, nextSongs []string, played time.Durat
 		return MultiRoom{}, nil, errors.New("together: empty multi room")
 	}
 	got := s.now()
-	return s.takeRoom(gen, st, got, halfRTT(sent, got))
+	return s.takeRoom(context.Background(), gen, st, got, halfRTT(sent, got))
 }
 
 // Join joins the multi-person room named by link.
@@ -211,7 +215,7 @@ func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
 			return MultiRoom{}, nil, ErrInRoom
 		}
 		got := s.now()
-		return s.takeRoom(gen, st, got, halfRTT(sent, got))
+		return s.takeRoom(context.Background(), gen, st, got, halfRTT(sent, got))
 	}
 	if err := s.checkGen(gen); err != nil {
 		return MultiRoom{}, nil, err
@@ -225,7 +229,7 @@ func (s *MultiSession) Join(link string) (MultiRoom, *MultiFollow, error) {
 		return MultiRoom{}, nil, errors.New("together: empty multi room")
 	}
 	got := s.now()
-	return s.takeRoom(gen, st, got, halfRTT(sent, got))
+	return s.takeRoom(context.Background(), gen, st, got, halfRTT(sent, got))
 }
 
 // Invite invites users into the current multi-person room.
@@ -334,8 +338,8 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 	}
 	got := s.now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.gen != gen {
+		s.mu.Unlock()
 		return nil, "", ErrEnded
 	}
 	if res.NextAddMS > 0 {
@@ -343,9 +347,15 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 	} else if op.Type == music.MultiOpAdd && res.OK {
 		s.room.NextAddAt = time.Time{}
 	}
+	s.mu.Unlock()
 	var f *MultiFollow
 	if res.Playback != nil {
-		f = s.applyPlaybackLocked(res.Playback, halfRTT(sent, got), op.Type == music.MultiOpSwitch)
+		refreshFull := res.OK && (op.Type == music.MultiOpAdd || op.Type == music.MultiOpTop || op.Type == music.MultiOpRemove || op.Type == music.MultiOpSwitch)
+		var applyErr error
+		f, applyErr = s.applyPlayback(ctx, gen, id, res.Playback, got, halfRTT(sent, got), op.Type == music.MultiOpSwitch, refreshFull)
+		if applyErr != nil {
+			return nil, "", applyErr
+		}
 	}
 	if !res.OK {
 		msg := res.Message
@@ -360,16 +370,16 @@ func (s *MultiSession) Operate(ctx context.Context, op music.MultiSongOp) (*Mult
 // Poll refreshes playback state via heartbeat and periodically refreshes room
 // members and permissions via Status. ErrEnded means the room is gone.
 func (s *MultiSession) Poll() (*MultiFollow, error) {
-	return s.poll(context.Background())
+	return s.poll(context.Background(), false)
 }
 
 // Refresh is Poll bounded by ctx, used for on-demand refreshes after an
 // operation whose response omits the updated queue.
 func (s *MultiSession) Refresh(ctx context.Context) (*MultiFollow, error) {
-	return s.poll(ctx)
+	return s.poll(ctx, true)
 }
 
-func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
+func (s *MultiSession) poll(ctx context.Context, refreshFull bool) (*MultiFollow, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -410,10 +420,14 @@ func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
 		}
 		s.attachLocked(st, got)
 		s.nextStatus = got.Add(multiStatusEvery)
-		if st.Playback != nil {
-			f = s.applyPlaybackLocked(st.Playback, halfRTT(sent, got), false)
-		}
 		s.mu.Unlock()
+		if st.Playback != nil {
+			sf, applyErr := s.applyPlayback(ctx, gen, id, st.Playback, got, halfRTT(sent, got), false, true)
+			if applyErr != nil {
+				return nil, applyErr
+			}
+			f = sf
+		}
 	}
 	sent := s.now()
 	beat, err := s.api.Heartbeat(ctx, id)
@@ -427,12 +441,13 @@ func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
 	}
 	got := s.now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.gen != gen {
+		s.mu.Unlock()
 		return nil, ErrEnded
 	}
 	if beat.Closed {
 		s.resetLocked()
+		s.mu.Unlock()
 		return nil, ErrEnded
 	}
 	if beat.ChatID != "" {
@@ -446,10 +461,20 @@ func (s *MultiSession) poll(ctx context.Context) (*MultiFollow, error) {
 	} else {
 		s.room.NextAddAt = time.Time{}
 	}
+	s.mu.Unlock()
 	if beat.Playback != nil {
-		if bf := s.applyPlaybackLocked(beat.Playback, halfRTT(sent, got), false); bf != nil {
+		bf, applyErr := s.applyPlayback(ctx, gen, id, beat.Playback, got, halfRTT(sent, got), false, refreshFull && !wantStatus)
+		if applyErr != nil {
+			return nil, applyErr
+		}
+		if bf != nil {
 			f = bf
 		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return nil, ErrEnded
 	}
 	s.beatEvery = time.Duration(min(max(beat.NextMS, multiBeatMin.Milliseconds()), multiBeatMax.Milliseconds())) * time.Millisecond
 	s.failures = 0
@@ -500,14 +525,24 @@ func (s *MultiSession) checkGen(gen int64) error {
 
 // takeRoom takes the room state the server sent as ours, when the session is
 // still in the room it asked about.
-func (s *MultiSession) takeRoom(gen int64, st music.MultiRoomState, got time.Time, rttHalf time.Duration) (MultiRoom, *MultiFollow, error) {
+func (s *MultiSession) takeRoom(ctx context.Context, gen int64, st music.MultiRoomState, got time.Time, rttHalf time.Duration) (MultiRoom, *MultiFollow, error) {
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		return MultiRoom{}, nil, ErrEnded
+	}
+	s.attachLocked(st, got)
+	roomID := s.room.ID
+	s.mu.Unlock()
+	f, err := s.applyPlayback(ctx, gen, roomID, st.Playback, got, rttHalf, true, true)
+	if err != nil {
+		return MultiRoom{}, nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.gen != gen {
 		return MultiRoom{}, nil, ErrEnded
 	}
-	s.attachLocked(st, got)
-	f := s.applyPlaybackLocked(st.Playback, rttHalf, true)
 	return s.cloneRoomLocked(), f, nil
 }
 
@@ -546,22 +581,144 @@ func (s *MultiSession) attachLocked(st music.MultiRoomState, now time.Time) {
 	}
 }
 
-func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf time.Duration, force bool) *MultiFollow {
+func needsFullQueue(p *music.MultiRoomPlayback) bool {
+	return p != nil && (p.WaitCount > int64(len(p.Next)) || len(p.Next) >= 4)
+}
+
+func (s *MultiSession) fetchWaitList(ctx context.Context, gen int64, roomID string) ([]music.MultiRoomSong, bool) {
+	q, ok := s.api.(music.MultiQueue)
+	if !ok || roomID == "" {
+		return nil, false
+	}
+	s.mu.Lock()
+	unsupported := s.waitListUnsupported || s.gen != gen
+	s.mu.Unlock()
+	if unsupported {
+		return nil, false
+	}
+	songs, err := q.WaitList(ctx, roomID)
+	if err != nil {
+		if errors.Is(err, music.ErrUnsupported) {
+			s.mu.Lock()
+			s.waitListUnsupported = true
+			s.mu.Unlock()
+		}
+		return nil, false
+	}
+	if s.checkGen(gen) != nil {
+		return nil, false
+	}
+	return songs, true
+}
+
+func mergeWaitList(play music.MultiRoomSong, preview, full []music.MultiRoomSong) []music.MultiRoomSong {
+	byBiz := make(map[string]music.MultiRoomSong, len(preview))
+	for _, p := range preview {
+		if p.BizID != "" {
+			byBiz[p.BizID] = p
+		}
+	}
+	out := make([]music.MultiRoomSong, 0, len(full))
+	for i, item := range full {
+		if item.Song == "" {
+			continue
+		}
+		if play.BizID != "" && item.BizID == play.BizID {
+			continue
+		}
+		if play.BizID == "" && i == 0 && item.Song == play.Song && (len(preview) == 0 || preview[0].Song != play.Song) {
+			continue
+		}
+		if item.BizID != "" {
+			if p, ok := byBiz[item.BizID]; ok {
+				if p.System {
+					item.System = true
+					item.RcmdUID, item.RcmdName = "", ""
+				} else {
+					if item.RcmdUID == "" {
+						item.RcmdUID = p.RcmdUID
+					}
+					if item.RcmdName == "" && item.RcmdUID == p.RcmdUID {
+						item.RcmdName = p.RcmdName
+					}
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (s *MultiSession) applyPlayback(ctx context.Context, gen int64, roomID string, p *music.MultiRoomPlayback, got time.Time, rttHalf time.Duration, force, refreshFull bool) (*MultiFollow, error) {
 	if p == nil || p.Play == nil || p.Play.Song == "" {
-		return nil
+		return nil, nil
+	}
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		return nil, ErrEnded
 	}
 	// A forced alignment must not roll back an already newer room clock.
 	if p.Version > 0 && p.Version < s.version {
-		return nil
+		s.mu.Unlock()
+		return nil, nil
 	}
-	now := s.now()
+	needFull := needsFullQueue(p)
+	songChanged := p.Play.Song != s.playSong || (p.Play.BizID != "" && p.Play.BizID != s.playBizID)
+	previewChanged := !sameMultiQueue(p.Next, s.preview)
+	waitChanged := p.WaitCount != s.waitCount
+	versionChanged := p.Version > 0 && p.Version != s.version
+	shouldFetch := needFull && !s.waitListUnsupported && (force || refreshFull || !s.haveFullQueue || songChanged || previewChanged || waitChanged || versionChanged)
+	s.mu.Unlock()
+
+	var full []music.MultiRoomSong
+	var fullOK bool
+	if shouldFetch {
+		full, fullOK = s.fetchWaitList(ctx, gen, roomID)
+		if fullOK {
+			full = mergeWaitList(*p.Play, p.Next, full)
+			// Guard against an empty race response wiping out a non-empty preview.
+			if len(full) == 0 && len(p.Next) > 0 && p.WaitCount > 0 {
+				fullOK = false
+			}
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen {
+		return nil, ErrEnded
+	}
+	if p.Version > 0 && p.Version < s.version {
+		return nil, nil
+	}
 	pos := time.Duration(max(p.PlayedMS, 0))*time.Millisecond + rttHalf
 	dur := time.Duration(max(p.DurationMS, 0)) * time.Millisecond
 	if dur > 0 && pos > dur {
 		pos = dur
 	}
-	songChanged := p.Play.Song != s.playSong || (p.Play.BizID != "" && p.Play.BizID != s.playBizID)
-	next := mergeMultiNames(p.Next, s.next)
+	songChanged = p.Play.Song != s.playSong || (p.Play.BizID != "" && p.Play.BizID != s.playBizID)
+	previewChanged = !sameMultiQueue(p.Next, s.preview)
+
+	var next []music.MultiRoomSong
+	switch {
+	case !needFull:
+		next = mergeMultiNames(p.Next, s.next)
+		s.haveFullQueue = false
+	case fullOK:
+		next = mergeMultiNames(full, s.next)
+		s.haveFullQueue = true
+	case !shouldFetch && s.haveFullQueue:
+		// Heartbeats only carry a 4-song preview; keep the full queue we already fetched.
+		next = s.next
+	default:
+		if !songChanged && !previewChanged && s.haveFullQueue && len(s.next) >= len(p.Next) {
+			next = s.next
+		} else {
+			next = mergeMultiNames(p.Next, s.next)
+		}
+		s.haveFullQueue = false
+	}
 	// The requester and system flag determine who can remove each entry, while
 	// inline RcmdName is omitted by heartbeats and must not look like a change.
 	listChanged := !sameMultiQueue(next, s.next)
@@ -569,7 +726,7 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 	// Check whether our estimated clock drifted too far from the server's clock.
 	drifted := false
 	if !songChanged && !s.playAt.IsZero() {
-		est := s.playPos + now.Sub(s.playAt)
+		est := s.playPos + got.Sub(s.playAt)
 		if d := est - pos; d > multiDriftLimit || d < -multiDriftLimit {
 			drifted = true
 		}
@@ -579,23 +736,32 @@ func (s *MultiSession) applyPlaybackLocked(p *music.MultiRoomPlayback, rttHalf t
 	s.playSong = p.Play.Song
 	s.playBizID = p.Play.BizID
 	s.next = next
+	s.preview = slices.Clone(p.Next)
+	s.waitCount = p.WaitCount
 	s.playPos = pos
 	s.playDur = dur
-	s.playAt = now
+	s.playAt = got
 
 	if !force && !songChanged && !listChanged && !p.ForceSync && !drifted {
-		return nil
+		return nil, nil
+	}
+	followPos := pos
+	if dt := s.now().Sub(got); dt > 0 {
+		followPos += dt
+		if dur > 0 && followPos > dur {
+			followPos = dur
+		}
 	}
 	return &MultiFollow{
 		Play:        *p.Play,
 		Next:        slices.Clone(next),
-		Position:    pos,
+		Position:    followPos,
 		Duration:    dur,
 		Version:     p.Version,
 		ForceSync:   force || p.ForceSync || drifted,
 		SongChanged: songChanged,
 		ListChanged: listChanged,
-	}
+	}, nil
 }
 
 func sameMultiSong(a, b music.MultiRoomSong) bool {
@@ -653,6 +819,7 @@ func (s *MultiSession) clearLocked() {
 	s.room = MultiRoom{}
 	s.version = 0
 	s.playSong, s.playBizID, s.next = "", "", nil
+	s.preview, s.waitCount, s.haveFullQueue = nil, 0, false
 	s.playPos, s.playDur, s.playAt = 0, 0, time.Time{}
 	s.nextStatus = time.Time{}
 	s.beatEvery = 0

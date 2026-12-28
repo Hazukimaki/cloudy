@@ -333,3 +333,149 @@ func TestMultiSessionOperateImmediateFollow(t *testing.T) {
 		t.Fatalf("cooldown not updated: %+v", r)
 	}
 }
+
+type multiQueueAPI struct {
+	*fakeMultiAPI
+	waitList []music.MultiRoomSong
+	waitErr  error
+	calls    int
+}
+
+func (q *multiQueueAPI) WaitList(context.Context, string) ([]music.MultiRoomSong, error) {
+	q.calls++
+	if q.waitErr != nil {
+		return nil, q.waitErr
+	}
+	return q.waitList, nil
+}
+
+// When status/heartbeat only returns a 4-song preview, MultiSession fetches the
+// full waiting queue via MultiQueue, keeps it across unchanged heartbeats, and
+// refreshes it when waitCount grows beyond the preview.
+func TestMultiSessionFullWaitList(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	preview := []music.MultiRoomSong{
+		{Song: "2", BizID: "b2", RcmdUID: "10"},
+		{Song: "3", BizID: "b3", RcmdUID: "11"},
+		{Song: "4", BizID: "b4", RcmdUID: "12"},
+		{Song: "5", BizID: "b5", System: true},
+	}
+	full := []music.MultiRoomSong{
+		{Song: "1", BizID: "b1", RcmdUID: "10", RcmdName: "房主"}, // currently playing: excluded by BizID
+		{Song: "2", BizID: "b2", RcmdUID: "10", RcmdName: "房主"},
+		{Song: "3", BizID: "b3", RcmdUID: "11", RcmdName: "朋友A"},
+		{Song: "4", BizID: "b4", RcmdUID: "12", RcmdName: "朋友B"},
+		{Song: "5", BizID: "b5"},
+		{Song: "6", BizID: "b6", RcmdUID: "13", RcmdName: "朋友C"},
+		{Song: "7", BizID: "b7", RcmdUID: "14", RcmdName: "朋友D"},
+	}
+	api := &multiQueueAPI{
+		fakeMultiAPI: &fakeMultiAPI{
+			state: music.MultiRoomState{
+				Room: &music.MultiRoom{ID: "mr1", Creator: "10", OnlineCount: 3},
+				Playback: &music.MultiRoomPlayback{
+					Play:       &music.MultiRoomSong{Song: "1", BizID: "b1", RcmdUID: "10"},
+					Next:       preview,
+					PlayedMS:   10000,
+					DurationMS: 200000,
+					Version:    5,
+					WaitCount:  6,
+				},
+			},
+			beat: music.MultiRoomBeat{
+				NextMS: 2000,
+				Playback: &music.MultiRoomPlayback{
+					Play:       &music.MultiRoomSong{Song: "1", BizID: "b1", RcmdUID: "10"},
+					Next:       preview,
+					PlayedMS:   12000,
+					DurationMS: 200000,
+					Version:    5,
+					WaitCount:  6,
+				},
+			},
+		},
+		waitList: full,
+	}
+	s := NewMulti(api, "10", func() time.Time { return now })
+	_, f, ok, err := s.Restore()
+	if err != nil || !ok || f == nil {
+		t.Fatalf("restore: ok=%v follow=%+v err=%v", ok, f, err)
+	}
+	if api.calls != 1 {
+		t.Fatalf("expected 1 WaitList call on restore, got %d", api.calls)
+	}
+	if len(f.Next) != 6 || f.Next[0].Song != "2" || f.Next[5].Song != "7" || f.Next[5].RcmdName != "朋友D" || !f.Next[3].System {
+		t.Fatalf("unexpected full queue: %+v", f.Next)
+	}
+
+	// Unchanged heartbeat must NOT truncate back to the 4-song preview or refetch WaitList.
+	now = now.Add(2 * time.Second)
+	if bf, err := s.Poll(); err != nil || bf != nil {
+		t.Fatalf("unchanged heartbeat should emit nothing, got follow=%+v err=%v", bf, err)
+	}
+	if api.calls != 1 {
+		t.Fatalf("unchanged heartbeat should not refetch WaitList, calls=%d", api.calls)
+	}
+
+	// When a new song is requested beyond slot 4, waitCount rises while preview stays identical.
+	now = now.Add(2 * time.Second)
+	api.beat.Playback.PlayedMS = 14000
+	api.beat.Playback.WaitCount = 7
+	api.waitList = append(append([]music.MultiRoomSong{}, full...), music.MultiRoomSong{
+		Song: "8", BizID: "b8", RcmdUID: "15", RcmdName: "朋友E",
+	})
+	bf, err := s.Poll()
+	if err != nil || bf == nil || !bf.ListChanged || len(bf.Next) != 7 || bf.Next[6].Song != "8" {
+		t.Fatalf("expected updated 7-song queue, got follow=%+v err=%v", bf, err)
+	}
+	if api.calls != 2 {
+		t.Fatalf("expected 2 WaitList calls, got %d", api.calls)
+	}
+}
+
+// If the source plugin does not implement WaitList (ErrUnsupported), MultiSession
+// stops calling it and falls back cleanly to the preview list.
+func TestMultiSessionWaitListUnsupportedFallback(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	preview := []music.MultiRoomSong{
+		{Song: "2", BizID: "b2"},
+		{Song: "3", BizID: "b3"},
+		{Song: "4", BizID: "b4"},
+		{Song: "5", BizID: "b5"},
+	}
+	api := &multiQueueAPI{
+		fakeMultiAPI: &fakeMultiAPI{
+			state: music.MultiRoomState{
+				Room: &music.MultiRoom{ID: "mr1", Creator: "10"},
+				Playback: &music.MultiRoomPlayback{
+					Play:      &music.MultiRoomSong{Song: "1", BizID: "b1"},
+					Next:      preview,
+					Version:   1,
+					WaitCount: 8,
+				},
+			},
+			beat: music.MultiRoomBeat{
+				NextMS: 2000,
+				Playback: &music.MultiRoomPlayback{
+					Play:      &music.MultiRoomSong{Song: "1", BizID: "b1"},
+					Next:      preview,
+					Version:   2,
+					WaitCount: 9,
+				},
+			},
+		},
+		waitErr: music.ErrUnsupported,
+	}
+	s := NewMulti(api, "10", func() time.Time { return now })
+	_, f, ok, err := s.Restore()
+	if err != nil || !ok || f == nil || len(f.Next) != 4 {
+		t.Fatalf("restore fallback: ok=%v follow=%+v err=%v", ok, f, err)
+	}
+	now = now.Add(2 * time.Second)
+	if _, err := s.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	if api.calls != 1 {
+		t.Fatalf("expected unsupported WaitList to be called once, got %d", api.calls)
+	}
+}
