@@ -84,7 +84,7 @@ func (a *app) playerRoomChat() {
 			}
 		})
 	})
-	shown := func() bool { return !t.open && a.roomChatInPlayer() && expanded() }
+	shown := func() bool { return !t.open && a.roomChatVisible() }
 	follow(shown, func(on, _ bool) {
 		if on {
 			if c.unread != 0 {
@@ -101,7 +101,7 @@ func (a *app) playerRoomChat() {
 		body := ui.Column().Style(s.Basis(0), s.Grow(func() float32 { return open() / (2 - open()) }),
 			s.MinHeight(func() float32 { return 156 * open() }), s.MaxHeight(func() float32 { return 330 * open() }),
 			s.Overflow(s.ClipY), ui.LiveOpacity(func() float32 { return easeRange(open(), 0.32, 1) }))
-		body.IgnoreInput(now(func() bool { return c.folded })).Children(func() { a.roomChatBody(ink, shown, 10) })
+		body.IgnoreInput(now(func() bool { return !shown() })).Children(func() { a.roomChatBody(ink, shown, 10) })
 	})
 }
 

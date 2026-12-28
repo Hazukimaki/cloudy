@@ -52,7 +52,9 @@ func (a *app) roomChatVisible() bool {
 	if t.open {
 		return t.chat.tab == 1
 	}
-	return a.roomChatInPlayer() && !t.chat.folded
+	// The queue stays mounted under the drawer, but the messages and
+	// the send button are covered.
+	return a.roomChatInPlayer() && !t.chat.folded && !a.npComments
 }
 
 func (a *app) roomChatWritable() bool {
