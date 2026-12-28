@@ -25,6 +25,7 @@ type queued struct {
 	tracks []music.Track
 	order  []int
 	at     int
+	pos    map[music.TrackKey]int // where each song is in the play order
 }
 
 // queueRows lists the songs to play, in the order they will, the one
@@ -37,6 +38,12 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		if rev := l.rev.Get(); rev != q.rev {
 			q.rev, q.tracks = rev, pl.Queue()
 			q.order, q.at = pl.PlayOrder()
+			// The rows keep their song as the order changes under them: a
+			// click finds it by its key, not by the row's place then (#780).
+			q.pos = make(map[music.TrackKey]int, len(q.order))
+			for i, at := range q.order {
+				q.pos[q.tracks[at].Key()] = i
+			}
 		}
 		return &q
 	}
@@ -158,6 +165,12 @@ func (a *app) queueList(look queueLook, rowH, coverSize float32, queue func() *q
 		own := &music.Track{}
 		// n is where the song is in the order, -1 once it is not there.
 		n := func() int {
+			if !multi {
+				if n, ok := queue().pos[r.key.track]; ok {
+					return n
+				}
+				return -1
+			}
 			q, n := queue(), rows.index(at.Index())
 			if n < 0 || n >= len(q.order) || keyAt(q, q.order[n]) != r.key {
 				return -1
