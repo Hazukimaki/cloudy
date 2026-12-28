@@ -202,7 +202,8 @@ type app struct {
 	mineCollapsed, savedCollapsed bool
 	mineSidebar                   mineSidebar
 	albumsCollapsed               bool
-	mineView                      mineView // the search on the listener's page, and the kinds opened on it
+	mineView                      mineView              // the search on the listener's page, and the kinds opened on it
+	grids                         map[gridKey]*gridSeen // the long grids, as they last showed (gridLines)
 
 	query       string
 	searchBox   ui.Element
@@ -506,6 +507,7 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	go originalGlassShader()
 	go barGlassShader() // the first frame draws with it (warmShaders)
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		// Started out of sight (the MCP server, in the background): the
