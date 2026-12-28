@@ -228,6 +228,34 @@ func TestTogetherMultiLocalPauseAndResume(t *testing.T) {
 	}
 }
 
+// The first frame of the room used to flash half a window away from
+// the avatars, before the opening animation knew the panel's size.
+func TestTogetherOpensFromAvatars(t *testing.T) {
+	a, _, _ := writableRoom(t)
+	a.together.open = false
+	a.nowPlaying = true
+	a.settings.Motion, a.settings.NpCalm = "full", false
+	tt := ui.NewTester(a.view, 1100, 720)
+	settle(tt)
+	for range 2 {
+		button, ok := tt.AccessByRole(ui.RoleButton, "多人一起听：2 人在线")
+		if !ok {
+			t.Fatal("missing room button")
+		}
+		tt.ClickAt(button.Bounds.Center())
+		if !a.together.open {
+			t.Fatal("room did not open")
+		}
+		dialog, ok := tt.AccessByRole(ui.RoleDialog, "")
+		if !ok || !button.Bounds.Contains(dialog.Bounds.Center()) {
+			t.Fatalf("room opened at %v, away from %v", dialog.Bounds, button.Bounds)
+		}
+		settle(tt)
+		tt.Key(0, ui.KeyEscape)
+		settle(tt)
+	}
+}
+
 // The start panel toggles between 双人 and 多人 when MultiTogether is available,
 // and the multi-person room panel triggers like, switch, and top song actions.
 func TestTogetherMultiPanelInteractions(t *testing.T) {
