@@ -42,11 +42,25 @@ func (a *app) listFloats(l *trackList, bottom func() float32) {
 		row, v := playing(), view()
 		return row >= 0 && v[1] >= v[0] && (row < v[0] || row > v[1])
 	})
-	ui.Column().Style(s.Position(s.Absolute), s.Right(pagePad), s.Bottom(func() float32 { return bottom() + 16 }), s.Gap(10)).Children(func() {
+	// Keep a fixed box for both slots so an exiting orb stays in place rather
+	// than collapsing the Right/Bottom-anchored column into the lower-right corner.
+	const (
+		orbSize = 40
+		orbGap  = 10
+	)
+	ui.Column().PassThrough(true).Style(
+		s.Position(s.Absolute),
+		s.Right(pagePad),
+		s.Bottom(func() float32 { return bottom() + 16 }),
+		s.Width(orbSize),
+		s.Height(2*orbSize+orbGap),
+		s.Justify(s.End),
+		s.Gap(orbGap),
+	).Children(func() {
 		float := func(shown func() bool, label string, icon *ui.SVG, turn float32, do func()) {
 			ui.Show(shown, func() {
 				b := ui.ButtonBase().Group().FocusRing(false).Label(label).Tooltip(label).OnClick(do)
-				a.pane(b, 20, false).Style(square(40), centered, s.Radius(999), s.TextColor(pal.text.Alpha(0.8)), s.Hover(s.TextColor(pal.text)),
+				a.pane(b, 20, false).Style(square(orbSize), centered, s.Radius(999), s.TextColor(pal.text.Alpha(0.8)), s.Hover(s.TextColor(pal.text)),
 					s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -4, Color: s.RGBA(0, 0, 0, 0.3)}))
 				if a.motion != motionOff {
 					b.Style(s.Enter(s.Opacity(0), s.Scale(0.6)), s.Exit(s.Opacity(0), s.Scale(0.6)), ui.Animate(&ui.Transition{Animation: motionPane, Opacity: true, Pose: true, Position: true}))
