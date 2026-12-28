@@ -658,7 +658,7 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 func (k *settingsKit) opens(key string, name func() string, label, desc string, open func() bool, toggle func()) {
 	o := &rowOpens{key: key, name: name, open: open, toggle: toggle}
 	k.rowOf(settingRow{label: label, desc: desc, opens: o}, func() {
-		ui.Box().Style(square(30), style.Radius(999), centered, style.Shrink(0), style.When(o.hovered, style.Background(k.ink.hover)), turnColors).Children(func() {
+		ui.Box().Style(square(30), centered, style.Shrink(0)).Children(func() {
 			turn := easedOn(open, motionFast)
 			ui.Icon(iconDown).Style(square(15), style.TextColor(k.ink.muted), style.Rotate(func() float32 { return -90 * (1 - turn.Get()) }))
 		})
@@ -671,15 +671,20 @@ func (k *settingsKit) rowOpening(o *rowOpens) ui.Element {
 	row := ui.Row()
 	if o != nil {
 		row.Role(ui.RoleDisclosure).Label(now(o.name)).Expanded(now(o.open)).FocusRing(false).OnClick(o.toggle)
-		o.row, o.hovered = row, k.lightRow(row)
+		o.row = row
+		k.lightRow(row)
 	}
 	return row
 }
 
 // lightRow gives whole-row buttons the same hover and press. Inset the
 // corners as far as the edges, keeping their centres on the card's.
-func (k *settingsKit) lightRow(row ui.Element) func() bool {
+func (k *settingsKit) lightRow(row ui.Element) {
 	over, down := hovering(row), pressing(row)
+	fade := motionHover
+	if k.a.motion == motionOff {
+		fade = ui.Animation{Duration: time.Nanosecond}
+	}
 	lit := inkTo(func() style.Color {
 		if down.Get() {
 			return k.ink.press
@@ -688,7 +693,7 @@ func (k *settingsKit) lightRow(row ui.Element) func() bool {
 			return k.ink.hover
 		}
 		return style.Transparent
-	}, motionHover)
+	}, fade)
 	const inset = 6
 	radius := k.cardRadius() - inset
 	redrawn(row, func() { lit.Get() })
@@ -697,7 +702,6 @@ func (k *settingsKit) lightRow(row ui.Element) func() bool {
 			p.Fill(ui.Rect{X: b.X + inset, Y: b.Y + inset, W: b.W - 2*inset, H: b.H - 2*inset}, color, radius)
 		}
 	})
-	return over.Get
 }
 
 // managing names a row that opens the managing of what, by what a click
