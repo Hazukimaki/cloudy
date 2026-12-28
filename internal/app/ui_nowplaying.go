@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -1070,6 +1071,7 @@ func (a *app) lyricsPane(v *npView) {
 				pos:   pos,
 				cur:   lyrics.Index,
 				dots:  true,
+				menu:  a.lyricLineMenu,
 				seek:  func(to time.Duration) { a.controlSeek(to - a.lyricShift(tr.Ref())) },
 				style: func(pane ui.Rect) linesStyle {
 					st := a.lyricStyle(pane, v.h(), at.tall)
@@ -1254,12 +1256,35 @@ func (st *linesStyle) place(mid float32) (at s.Transform, light float32) {
 	return at, light
 }
 
+// lyricLineMenu copies the line that was pressed, even if playback moves
+// on or the translation is hidden.
+func (a *app) lyricLineMenu(el ui.Element, l lyrics.Line) {
+	if strings.TrimSpace(l.Text) == "" {
+		return
+	}
+	a.contextMenu(el, true, func() [][]menuAction {
+		copyLine := func(text string) {
+			if copyText(text) != nil {
+				a.say("lyrics", "歌词复制失败，请稍后再试")
+			}
+		}
+		items := []menuAction{{label: "复制原文", icon: iconCopy, do: func() { copyLine(l.Text) }}}
+		if strings.TrimSpace(l.Translation) != "" {
+			items = append(items, menuAction{label: "复制原文和翻译", icon: iconCopy, do: func() {
+				copyLine(l.Text + "\n" + l.Translation)
+			}})
+		}
+		return [][]menuAction{items}
+	}, nil)
+}
+
 // timedLines are lines that follow what plays.
 type timedLines struct {
 	lines  func() []lyrics.Line
 	pos    func() time.Duration
 	cur    func([]lyrics.Line, time.Duration) int // the line sung then, -1 before the first
 	seek   func(time.Duration)                    // to a line clicked
+	menu   func(ui.Element, lyrics.Line)
 	style  func(pane ui.Rect) linesStyle
 	hidden func() bool
 	dots   bool   // three dots stand through a long break (#428)
@@ -1325,6 +1350,24 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	g := newLyricGlide()
 	var column, content ui.Element
 	rows := map[int]ui.Element{}
+	// Scrolling a menu's source dismisses the menu. Keep the pressed line
+	// in place and legible until the listener has made their choice.
+	menuSource := ui.NewMemo(now(func() ui.Element {
+		if a.menu.open {
+			return a.menu.source
+		}
+		return ui.Element{}
+	}))
+	held := ui.NewMemo(func() int {
+		if el := menuSource.Get(); el.Valid() {
+			for i, row := range rows {
+				if row == el {
+					return i
+				}
+			}
+		}
+		return -1
+	})
 	resized := ui.NewSignal(0)
 	laid := ui.NewMemo(func() *linesLaid {
 		resized.Get()
@@ -1356,7 +1399,7 @@ func (a *app) timedLines(t timedLines) ui.Element {
 		if len(l.mid) == 0 || st.view <= 0 {
 			return // not laid out yet
 		}
-		if g.holding(hovered.Peek()) {
+		if held.Peek() >= 0 || g.holding(hovered.Peek()) {
 			return
 		}
 		// Bring the line sung to the center of the arc, or a third of the way
@@ -1445,11 +1488,14 @@ func (a *app) timedLines(t timedLines) ui.Element {
 							})
 						}
 					}
-					line := a.timedLine(r.i, r.line, at.Get, st, func() (s.Transform, float32) {
+					line := a.timedLine(r.i, r.line, at.Get, held.Get, st, func() (s.Transform, float32) {
 						st := st()
 						return st.place(midOf(r.i))
 					})
 					line.OnClick(func() { t.seek(r.line.At) })
+					if t.menu != nil {
+						t.menu(line, r.line)
+					}
 					rows[r.i] = line
 					ui.Watch(line.Size().Get, func(_, _ ui.Size) { resized.Set(resized.Peek() + 1) })
 				})
@@ -1463,17 +1509,18 @@ func (a *app) timedLines(t timedLines) ui.Element {
 		at   sungAt
 		st   linesStyle
 		laid *linesLaid
+		held int
 	}
 	// The layout too: the comments drawer narrows and widens the pane, the
 	// lines wrap again, and the offset kept would show lines not sung yet
 	// until the next one came (#56).
-	ui.Watch(func() place { return place{at.Get(), st(), laid.Get()} }, func(_, _ place) { aim() })
+	ui.Watch(func() place { return place{at.Get(), st(), laid.Get(), held.Get()} }, func(_, _ place) { aim() })
 	return scroll
 }
 
 // timedLine is line i of timed lines, l: at is where they are, and place
 // where it shows.
-func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() linesStyle, place func() (s.Transform, float32)) ui.Element {
+func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, held func() int, style func() linesStyle, place func() (s.Transform, float32)) ui.Element {
 	// Through a break the line before is sung: the dots stand
 	// for the one to come.
 	on := func() bool { at := at(); return at.cur == i && at.dots < 0 }
@@ -1484,7 +1531,8 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 		return s.Start
 	}
 	line := ui.ButtonBase().FocusRing(false).Label(l.Text)
-	hovered := hovering(line)
+	over := hovering(line)
+	hovered := func() bool { return over.Get() || held() == i }
 	// The line sung stands up out of the rest (#354): they are
 	// drawn smaller, it at its size, 1.25 times theirs,
 	// so that it wraps where it is laid out. On the drum the
@@ -1498,7 +1546,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 		}
 		return npLineRest
 	}, a.npLineMotion())
-	line.Style(s.Direction(s.Vertical), s.Align(aligned), s.Shrink(0), s.Padding(10, 12), s.Radius(14), s.Gap(6), s.Hover(s.Background(white.Alpha(0.06))),
+	line.Style(s.Direction(s.Vertical), s.Align(aligned), s.Shrink(0), s.Padding(10, 12), s.Radius(14), s.Gap(6), s.When(hovered, s.Background(white.Alpha(0.06))),
 		ui.LiveOpacity(func() float32 { _, light := place(); return light }),
 		ui.LivePose(func() s.Transform {
 			at, _ := place()
@@ -1510,7 +1558,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 	// far is how many lines away it is from the one sung, for its blur and
 	// how dim it is with that, or 0 for neither.
 	far := func() float32 {
-		if at := at(); style().blur && at.cur >= 0 && !on() && !hovered.Get() && !line.FocusVisible() {
+		if at := at(); style().blur && at.cur >= 0 && !on() && !hovered() && !line.FocusVisible() {
 			return abs32(float32(i - at.cur))
 		}
 		return 0
@@ -1519,7 +1567,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 		alpha := float32(0.28)
 		if on() {
 			alpha = 1
-		} else if hovered.Get() {
+		} else if hovered() {
 			alpha = 0.55
 		}
 		alpha *= 1 - 0.5*clamp01((far()-1)/4)
