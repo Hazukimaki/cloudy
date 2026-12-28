@@ -20,9 +20,11 @@ import (
 // first author's project: Cloudy was made from egoist/mygo-cloudmusic, since
 // archived, which goes on as mygo-music.
 const (
-	appSource     = "https://github.com/" + releaseRepo
-	appOrigin     = "https://github.com/" + appOriginName
-	appOriginName = "egoist/mygo-music"
+	appSource       = "https://github.com/" + releaseRepo
+	appUpstream     = "https://github.com/" + appUpstreamName
+	appUpstreamName = "nya-owo/cloudy"
+	appOrigin       = "https://github.com/" + appOriginName
+	appOriginName   = "egoist/mygo-music"
 )
 
 func embeddedBitmap(b []byte) func() *ui.Bitmap {

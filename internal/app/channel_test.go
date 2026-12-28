@@ -218,6 +218,12 @@ func TestChannelSetting(t *testing.T) {
 		a.settingsBody()
 	}, 560, 3000)
 	tt.Frame()
+	if !showsUpdateChannel {
+		if tt.HasText("发布渠道") {
+			t.Fatal("channel row shown when showsUpdateChannel is false")
+		}
+		return
+	}
 	if !tt.HasText("发布渠道") {
 		t.Fatal("no channel in the settings")
 	}

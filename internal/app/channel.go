@@ -138,10 +138,14 @@ func (a *app) settleChannel(version string) {
 	s.save()
 }
 
+// showsUpdateChannel controls whether the 发布渠道 selector appears in the
+// About page. Disabled on this fork, which ships a single release channel.
+const showsUpdateChannel = false
+
 // channelRow is the settings' choice of a channel, each said as the pointer
 // rests on it. It takes effect at the next check.
 func (a *app) channelRow(k *settingsKit) {
-	if !previewsHere {
+	if !showsUpdateChannel || !previewsHere {
 		return
 	}
 	k.row("发布渠道", "切换后点「检查更新」，就会更新到那个渠道的版本；回到 1.5.4 或更早的稳定版要重新下载安装", func() {
