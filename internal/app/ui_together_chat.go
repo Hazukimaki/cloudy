@@ -39,59 +39,96 @@ func (a *app) roomChatTabs() {
 	})
 }
 
+// The motion setting can change while the chat is still on screen.
+func (a *app) chatTransition(on func() bool, full, lite ui.Animation) func() float32 {
+	k := ui.NewAnimated(b2f(ui.Untrack(on)), full)
+	follow(on, func(to, _ bool) {
+		switch a.motion {
+		case motionOff:
+			k.Jump(b2f(to))
+		case motionLite:
+			k.Animate(b2f(to), lite)
+		default:
+			k.Set(b2f(to))
+		}
+	})
+	return k.Get
+}
+
 // Keep the queue in view above the chat and give it the space back when folded.
 func (a *app) playerRoomChat() {
 	t := &a.together
 	c := &t.chat
 	ink := a.inkOn(true)
+	expanded := func() bool { return !c.folded }
+	open := a.chatTransition(expanded, motionLand, motionFast)
 	menuLine(ink)
 	ui.Row().Style(s.Height(36), s.Shrink(0), s.Align(s.Center), s.PaddingX(4), s.Gap(6)).Children(func() {
-		ui.ButtonBase().FocusRing(false).Label(now(func() string {
+		ui.ButtonBase().FocusRing(false).Expanded(now(expanded)).Label(now(func() string {
 			if c.folded {
 				return "展开房间聊天"
 			}
 			return "收起房间聊天"
 		})).Style(s.Align(s.Center), s.Height(32), s.PaddingX(8), s.Gap(7), s.Radius(8),
-			s.Hover(s.Background(ink.hover)), turnColors, s.TextColor(ink.text)).Children(func() {
+			s.Hover(s.Background(ink.hover)), s.Pressed(s.Background(ink.press)), turnColors, a.pressTo(0.96), s.TextColor(ink.text)).Children(func() {
 			ui.Icon(iconComment).Style(square(15))
 			ui.Text(now(func() string { return chatTabLabel(c.unread) })).Style(s.FontSize(14), s.FontWeight(600))
-			ui.Icon(now(func() *ui.SVG {
-				if c.folded {
-					return iconUp
-				}
-				return iconDown
-			})).Style(square(14), s.TextColor(ink.muted))
+			ui.Icon(iconDown).Style(square(14), s.TextColor(ink.muted), s.Rotate(func() float32 { return 180 * (1 - open()) }))
 		}).OnClick(func() { c.folded = !c.folded })
 		ui.Text(now(func() string {
 			return fmt.Sprintf("%d 人在线", max(t.mroom.OnlineCount, 1))
 		})).Style(s.FontSize(12), s.TextColor(ink.muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-		when(func() bool { return t.mcur.Song != "" }, func() {
-			liked := now(func() bool { return a.togetherMultiLiked(t.mcur) })
-			iconButton(func() *ui.SVG {
-				if liked() {
-					return iconThumbFill
-				}
-				return iconThumb
-			}, 16, ink.text, "给房间当前歌曲点赞").
-				Disabled(now(func() bool { return t.busy != "" || liked() })).
-				OnClick(a.togetherMultiLikeSong)
-		})
-	})
-	when(func() bool { return !c.folded }, func() {
-		shown := func() bool { return !t.open && a.roomChatInPlayer() && !c.folded }
-		follow(shown, func(open, _ bool) {
-			if open {
-				if c.unread != 0 {
-					c.unread = 0
-					a.redraw()
-				}
-				a.refreshRoomHistory(time.Now())
+		by(func() string { return multiSongKey(t.mcur) }, func(string) {
+			if t.mcur.Song != "" {
+				a.roomLikeButton(ink)
 			}
 		})
-		// Leave room for two ordinary messages above the input on short windows.
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinHeight(156), s.MaxHeight(330)).Children(func() {
-			a.roomChatBody(ink, shown, 10)
+	})
+	shown := func() bool { return !t.open && a.roomChatInPlayer() && expanded() }
+	follow(shown, func(on, _ bool) {
+		if on {
+			if c.unread != 0 {
+				c.unread = 0
+				a.redraw()
+			}
+			a.refreshRoomHistory(time.Now())
+		}
+	})
+	// The queue grows by 1. Give chat open/2 of the free height, from
+	// none to half, and scale both limits with it. Keep the same list if
+	// the fold reverses, but stop taking input the moment it closes.
+	when(func() bool { return expanded() || open() > growGone }, func() {
+		body := ui.Column().Style(s.Basis(0), s.Grow(func() float32 { return open() / (2 - open()) }),
+			s.MinHeight(func() float32 { return 156 * open() }), s.MaxHeight(func() float32 { return 330 * open() }),
+			s.Overflow(s.ClipY), ui.LiveOpacity(func() float32 { return easeRange(open(), 0.32, 1) }))
+		body.IgnoreInput(now(func() bool { return c.folded })).Children(func() { a.roomChatBody(ink, shown, 10) })
+	})
+}
+
+// Pop on confirmation for this song only. A song coming into view may
+// already have the listener's vote.
+func (a *app) roomLikeButton(ink paneInk) {
+	t := &a.together
+	liked := now(func() bool { return a.togetherMultiLiked(t.mcur) })
+	const size float32 = 16
+	b := roundButton(size, ink.text, "给房间当前歌曲点赞").DimDisabled(false).
+		Style(s.When(liked, s.TextColor(pal.accent))).
+		Disabled(now(func() bool { return t.busy != "" || liked() })).OnClick(a.togetherMultiLikeSong)
+	pose, pop := likePop(b, just(size), just(pal.accent))
+	if !ui.Untrack(liked) {
+		ui.Watch(liked, func(on, _ bool) {
+			if on && a.motion == motionFull {
+				pop(true)
+			}
 		})
+	}
+	b.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if liked() {
+				return iconThumbFill
+			}
+			return iconThumb
+		}).Style(square(size), pose)
 	})
 }
 
@@ -251,11 +288,46 @@ func (a *app) roomChatComposer(ink paneInk, pad float32, shown func() bool) {
 					}))
 			})
 		})
-		primaryButton(now(func() string {
-			if c.sending != nil {
-				return "发送中…"
-			}
-			return "发送"
-		}), nil).KeepFocus().Disabled(now(func() bool { return !shown() || !a.roomMessageReady() })).OnClick(send)
+		a.roomSendButton(shown, send)
+	})
+}
+
+// Keep the draft and the hit target still as the label gives way to the
+// progress indicator. The button stays lit while the room answers.
+func (a *app) roomSendButton(shown func() bool, send func()) {
+	pending := now(func() bool { return shown() && a.together.chat.sending != nil })
+	ready := now(func() bool { return shown() && a.roomMessageReady() })
+	lit := a.chatTransition(func() bool { return pending() || ready() }, motionFast, motionHover)
+	busy := a.chatTransition(pending, motionFast, motionHover)
+	button := fillButtonBase(pal.accent, pal.onAccent).Label("发送").KeepFocus().Busy(pending).DimDisabled(false).
+		Disabled(func() bool { return !ready() }).OnClick(send).
+		Style(s.Width(64), centered, ui.LiveOpacity(func() float32 { return 0.45 + 0.55*lit() }))
+	button.Children(func() {
+		ui.Text("发送").Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.SingleLine(true),
+			s.TextAlign(s.Center), s.Y(-1), ui.LiveOpacity(func() float32 { return 1 - easeRange(busy(), 0, 0.6) }))
+		ui.Show(func() bool { return busy() > 0 }, func() {
+			ui.Row().Style(fills, centered, ui.LiveOpacity(func() float32 { return easeRange(busy(), 0.4, 1) })).
+				Children(a.roomSendProgress)
+		})
+	})
+}
+
+// A single round-ended arc turns while the button is waiting. Only the
+// indicator repaints, and it comes off the frame clock with the reply.
+func (a *app) roomSendProgress() {
+	const period = 900 * time.Millisecond
+	start, ink := ui.Current().Now(), pal.onAccent
+	ui.Box().Role(ui.RoleProgress).Style(square(16)).Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		ring := (&ui.Path{}).Circle(cx, cy, r.W/2-1)
+		p.StrokePath(ring, 2, ink.Alpha(0.24))
+		var turn float32
+		if a.motion != motionOff && !p.ReduceMotion() {
+			turn = 360 * float32(p.Now().Sub(start)%period) / float32(period)
+			p.AnimationFrame()
+		}
+		p.Transform(ui.Rotation(turn).Around(cx, cy), func() {
+			p.StrokePath(ring.Trim(0, 0.7), 2, ink)
+		})
 	})
 }

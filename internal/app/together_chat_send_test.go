@@ -88,11 +88,24 @@ func TestTogetherChatSend(t *testing.T) {
 	tt.Type("  这首好听 🎵  ")
 	tt.Frame()
 	removeFrames(t, tt, "chat-compose")
+	field, ok := tt.Find("输入房间消息")
+	if !ok {
+		t.Fatal("missing composer")
+	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyEnter)
 	api.sent(t, "这首好听 🎵")
 	if c.sending == nil {
 		t.Fatal("send did not stay pending")
+	}
+	// The progress label used to shrink the editor and shift the draft.
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if pending, ok := tt.Find("输入房间消息"); !ok || pending != field {
+		t.Fatalf("draft moved while sending: %v to %v", field, pending)
+	}
+	if send, ok := tt.AccessNamed("发送"); !ok || !send.Busy || !send.Disabled {
+		t.Fatal("the pending send was not marked busy and disabled")
 	}
 	tt.Type("再来一首")
 	tt.Frame()
@@ -101,6 +114,50 @@ func TestTogetherChatSend(t *testing.T) {
 	tt.Frame()
 	if c.sending != nil || c.urgent.IsZero() || !strings.Contains(c.draft, "再来一首") || len(c.messages) != 4 || len(api.writes) != 0 {
 		t.Fatalf("after send: draft %q, pending %v, history %d, writes %d", c.draft, c.sending != nil, len(c.messages), len(api.writes))
+	}
+}
+
+// Reopening a moving panel must leave one usable composer and follow the
+// messages that arrived while it was closing.
+func TestTogetherChatReverseFold(t *testing.T) {
+	a, api, main := writableRoom(t)
+	r := &a.together
+	r.open, a.nowPlaying, a.npPane = false, true, paneQueue
+	a.settings.Motion, a.settings.NpCalm = "full", false
+	c := &r.chat
+	c.draft = "还没说完"
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Advance(time.Second)
+	tt.Frame()
+	start, ok := tt.Find("收起房间聊天")
+	if !ok {
+		t.Fatal("missing open chat")
+	}
+	tt.ClickAt(start.Center())
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
+	mid, ok := tt.Find("展开房间聊天")
+	if _, moving := tt.Find("房间消息"); !ok || !moving || mid.Y <= start.Y || a.roomChatVisible() {
+		t.Fatalf("closing at %v from %v, still visible %v", mid, start, a.roomChatVisible())
+	}
+	c.merge(music.MultiChatPage{Messages: []music.MultiChatMessage{{UID: "2", Time: 1700000010000, Text: "收到"}}}, false, a.roomChatVisible(), "1")
+	if c.unread != 1 {
+		t.Fatal("closing chat consumed a new message")
+	}
+	tt.ClickAt(mid.Center())
+	tt.Advance(time.Second)
+	tt.Frame()
+	if c.unread != 0 || !a.roomChatVisible() || c.draft != "还没说完" {
+		t.Fatalf("reopened: unread %d, folded %v, draft %q", c.unread, c.folded, c.draft)
+	}
+	if err := tt.Click("发送"); err != nil {
+		t.Fatal(err)
+	}
+	api.sent(t, "还没说完")
+	api.reply <- nil
+	finishRoomSend(t, c, main)
+	if c.sent != 1 || len(api.writes) != 0 {
+		t.Fatal("reopening duplicated the send")
 	}
 }
 

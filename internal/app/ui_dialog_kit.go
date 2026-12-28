@@ -43,11 +43,16 @@ func dangerButton[L ui.StringValue](label L, icon *ui.SVG) ui.Element {
 	return fillButton(label, icon, dangerColor, white)
 }
 
+// fillButtonBase leaves the contents and how they dim to the button.
+func fillButtonBase(fill, fg s.Color) ui.Element {
+	return ui.ButtonBase().FocusRing(false).Style(s.Height(32), s.Radius(999), s.Align(s.Center), s.Shrink(0),
+		s.TextColor(fg), s.Background(fill), s.Hover(s.Background(lighter(fill))), s.Pressed(s.Scale(0.96)), turnCard,
+		s.Disabled(s.Background(fill), s.Scale(1)))
+}
+
 // fillButton is a capsule of 32 filled with fill. Disabled, it is dimmed.
 func fillButton[L ui.StringValue](label L, icon *ui.SVG, fill, fg s.Color) ui.Element {
-	return ui.ButtonBase().Label(label).FocusRing(false).Style(s.Height(32), s.PaddingX(18), s.Gap(6), s.Radius(999), s.Align(s.Center), s.Shrink(0),
-		s.TextColor(fg), s.Background(fill), s.Hover(s.Background(lighter(fill))), s.Pressed(s.Scale(0.96)), turnCard,
-		s.Disabled(s.Background(fill), s.Opacity(0.45), s.Scale(1))).Children(func() {
+	return fillButtonBase(fill, fg).Label(label).Style(s.PaddingX(18), s.Gap(6), s.Disabled(s.Opacity(0.45))).Children(func() {
 		if icon != nil {
 			ui.Icon(icon).Style(square(14))
 		}
