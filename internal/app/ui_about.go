@@ -13,6 +13,10 @@ import (
 	"github.com/nya-owo/cloudy/internal/diag"
 )
 
+// showsTalk controls whether the 交流与反馈 (QQ group and feedback) cards
+// appear on the About page. Disabled on this fork.
+const showsTalk = false
+
 // qqGroup is the listeners' QQ group.
 const qqGroup = "573579446"
 
@@ -31,8 +35,10 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 	if showsSupport {
 		k.bare("", supportWords, func() { a.supportStrip(k) })
 	}
-	a.talkGroup(k)
-	words := "源码 开源 GitHub AGPL 原项目 " + appOriginName
+	if showsTalk {
+		a.talkGroup(k)
+	}
+	words := "源码 开源 GitHub AGPL 上游项目 " + appUpstreamName + " 原项目 " + appOriginName
 	if a.showsPlugins() {
 		words += " 插件开发文档 " + callForSources
 	}
@@ -97,7 +103,7 @@ func (a *app) aboutHero(k *settingsKit) {
 	said := now(func() string { _, v := a.versionSaid(); return v })
 	box.Children(func() {
 		ui.Text(mygo.App.Name()).Style(style.FontSize(44), style.FontWeight(700), style.LetterSpacing(-0.8), style.LineHeight(1.18), style.SingleLine(true))
-		ui.Text("由 nya 制作，与网易云音乐官方无关").Style(style.FontSize(14), style.LineHeight(1.5), style.TextColor(soft), style.Margin(2, 0, 0, 0))
+		ui.Text("与网易云音乐官方无关").Style(style.FontSize(14), style.LineHeight(1.5), style.TextColor(soft), style.Margin(2, 0, 0, 0))
 		ui.Text(title).Style(style.FontSize(20), style.FontWeight(600), style.LineHeight(1.4), style.FontFeatures("tnum"), style.Margin(28, 0, 0, 0))
 		ui.Show(func() bool { return said() != "" }, func() {
 			ui.Text(said).Style(style.FontSize(12.5), style.LineHeight(1.5), style.TextColor(soft), style.MaxWidth(300))
@@ -294,6 +300,7 @@ func (a *app) aboutLinks(k *settingsKit) {
 	ui.Row().Style(style.Wrap(true), style.Margin(18, 0, 0, 10), style.GapX(14), style.GapY(4), style.Align(style.Center)).Children(func() {
 		for _, l := range []struct{ label, url, tip string }{
 			{"源码", appSource, ""},
+			{"上游项目 " + appUpstreamName, appUpstream, ""},
 			{"原项目 " + appOriginName, appOrigin, ""},
 			{"插件开发文档", pluginDocsURL, callForSources},
 		} {
