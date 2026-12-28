@@ -198,8 +198,10 @@ func (a *app) dialogs() {
 	a.accentDialog()
 	a.updateDialog()
 	a.whatsNewDialog()
-	a.supportCodeDialog()
-	a.supportWallDialog()
+	if showsSupport {
+		a.supportCodeDialog()
+		a.supportWallDialog()
+	}
 	a.shortcutRecording()
 	a.fontPickerDialog()
 	a.effectsDialog()

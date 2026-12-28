@@ -20,12 +20,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// What the support page holds that is not code: the thanks wall and the
-// pay codes, in support/ (its README says how to fill it). The wall is
-// read from the repository too, so that a name added there shows without
-// a new version; the codes are only what the app was built with.
-//
-//go:embed support
+// showsSupport controls whether the sponsorship page, thanks wall and
+// embedded supporter assets are exposed. Disabled in this personal fork so
+// ~6 MB of upstream supporter avatars and QR codes are not compiled into the
+// binary while keeping internal/app/support/ untouched for conflict-free
+// upstream syncs.
+const showsSupport = false
+
+// supportFiles stays empty when showsSupport is false (no //go:embed support).
 var supportFiles embed.FS
 
 // supportData is support/supporters.json: the wall, and the numbers the
@@ -238,6 +240,9 @@ func fetchSupportFrom(ctx context.Context, url string) (supportData, error) {
 // what GitHub holds, which replaces it when it is read.
 func (a *app) supportWall() *supportData {
 	st := &a.support
+	if !showsSupport {
+		return &st.data
+	}
 	if !st.read {
 		st.read, st.data = true, embeddedSupport()
 	}
@@ -281,6 +286,9 @@ var supportCodes = sync.OnceValue(func() [2]*ui.Bitmap {
 
 // openSupport shows the support page, in the settings under 关于.
 func (a *app) openSupport() {
+	if !showsSupport {
+		return
+	}
 	a.support.page, a.support.all, a.support.shown = true, false, false
 	a.openSettingsAt(settingsAbout)
 }

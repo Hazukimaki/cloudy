@@ -29,9 +29,21 @@ func TestSupportAvatarPath(t *testing.T) {
 // a path that is no picture's, keeps the initial.
 func TestSupportAvatarsBuiltIn(t *testing.T) {
 	a := newTestApp()
-	for _, s := range embeddedSupport().Supporters {
-		if s.Avatar != "" && a.supportAvatar(s) == nil {
-			t.Errorf("%s: picture %s not read", s.Name, s.Avatar)
+	if !showsSupport {
+		if len(embeddedSupport().Supporters) != 0 {
+			t.Error("supporters embedded when showsSupport is false")
+		}
+		if supportNya() != nil {
+			t.Error("nya's picture embedded when showsSupport is false")
+		}
+	} else {
+		for _, s := range embeddedSupport().Supporters {
+			if s.Avatar != "" && a.supportAvatar(s) == nil {
+				t.Errorf("%s: picture %s not read", s.Name, s.Avatar)
+			}
+		}
+		if supportNya() == nil {
+			t.Error("nya's picture not built in")
 		}
 	}
 	if a.supportAvatar(supporter{Name: "无"}) != nil {
@@ -39,9 +51,6 @@ func TestSupportAvatarsBuiltIn(t *testing.T) {
 	}
 	if a.supportAvatar(supporter{Name: "坏", Avatar: "../go.mod"}) != nil {
 		t.Error("a picture read from outside avatars/")
-	}
-	if supportNya() == nil {
-		t.Error("nya's picture not built in")
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
 	tt.Frame()

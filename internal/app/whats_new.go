@@ -205,10 +205,14 @@ func (a *app) whatsNewDialog() {
 			// The foot: a quiet line to the support page on the left, and the
 			// buttons on the right.
 			ui.Row().Style(style.Padding(16, 28, 22, 28), style.Gap(10), style.Align(style.Center)).Children(func() {
-				a.supportLine(ink, func() {
-					w.open = false
-					a.openSupport()
-				})
+				if showsSupport {
+					a.supportLine(ink, func() {
+						w.open = false
+						a.openSupport()
+					})
+				} else {
+					ui.Box().Style(style.Grow(1))
+				}
 				when(func() bool { return !w.loading && w.notes == "" }, func() {
 					settingButton(ink, "在 GitHub 查看", nil, false, false).OnClick(func() {
 						mygo.Shell.OpenExternal("https://github.com/" + releaseRepo + "/releases/tag/" + releaseTag(w.version))
