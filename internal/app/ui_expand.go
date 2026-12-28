@@ -423,16 +423,26 @@ func dialogBody(d *dialogCome, fn func()) ui.Element {
 // round as there at the start, its glass coming in first.
 func flyPanel(panel ui.Element, d *dialogCome) {
 	const own = 26
+	// LayoutBounds is empty when the dialog is built. Follow Size so the
+	// first visible pose uses the laid-out centre, even before k moves.
+	size := panel.Size()
+	ready := func() bool {
+		r := size.Get()
+		return r.Width > 0 && r.Height > 0
+	}
 	small := func() (full ui.Rect, scale float32) {
-		full = panel.LayoutBounds()
-		if full.W <= 0 || full.H <= 0 {
+		if !ready() {
 			return full, 1
 		}
+		full = panel.LayoutBounds()
 		return full, lerp(min(max(d.from.W/full.W, d.from.H/full.H, 0.06), 1), 1, d.k.Get())
 	}
 	panel.Style(
 		ui.LivePose(func() s.Transform {
 			full, sc := small()
+			if full.W == 0 {
+				return s.Transform{}
+			}
 			t := 1 - d.k.Get()
 			return s.Transform{Scale: sc, X: (d.from.X + d.from.W/2 - full.X - full.W/2) * t, Y: (d.from.Y + d.from.H/2 - full.Y - full.H/2) * t}
 		}),
@@ -443,12 +453,18 @@ func flyPanel(panel ui.Element, d *dialogCome) {
 			if sc >= 1 {
 				return own
 			}
-			return min(lerp(d.radius, own, d.at())/sc, min(full.W, full.H)/2)
+			// A capsule may ask for radius 999. Interpolate from what
+			// actually fit on the button so the corners ease all the way.
+			from := min(d.radius, min(d.from.W, d.from.H)/2)
+			return min(lerp(from, own, d.at())/sc, min(full.W, full.H)/2)
 		}),
 		// Opening, it shows at once, a chip of glass over what opened it, for
 		// the click to be answered as the panel's first frame is drawn; going,
 		// it fades out of sight as it reaches it.
 		ui.LiveOpacity(func() float32 {
+			if !ready() {
+				return 0
+			}
 			f := smoothstep(0, 0.2, d.k.Get())
 			if d.open() {
 				f = 0.35 + 0.65*f
