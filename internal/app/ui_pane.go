@@ -638,28 +638,17 @@ func (a *app) valueSelect(o choice) ui.Element {
 	a.pop(popSpec{key: key, open: open.Get, shut: func() { open.Set(false) }, anchor: b, anchorR: 16, gap: 6, width: wide, radius: 20,
 		height: func() float32 { return min(height(), c.Size().Get().Height-16) }}, func(body ui.Element, g *grown) {
 		options := o.options()
-		hl, held := ui.NewSignal(slices.Index(options, o.at())), ui.NewSignal(false)
+		hl := ui.NewSignal(slices.Index(options, o.at()))
 		body.Style(s.Padding(pad), s.TextColor(ink.text)).Role(ui.RoleListBox).Label(o.label).FocusGroup(ui.Vertical)
 		body.Children(func() {
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(rowGap)).Children(func() {
-				// The highlight slides from row to row under the pointer,
-				// rising into a lens of liquid glass on its way, or as its row
-				// is held, and landing as it gets there.
-				to := func() float32 { return float32(max(hl.Get(), 0)) }
-				pos, lift := ui.AnimateTo(to, lensSlide), func() float32 { return 0 }
-				liquid := a.liquidOK()
-				if liquid {
-					lift = lensLift(pos, to, held.Get)
-				} else {
-					pos = ui.AnimateTo(to, ui.Animation{Duration: time.Nanosecond})
-				}
-				ui.Show(func() bool { return hl.Get() >= 0 }, func() {
-					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(rowH), s.Radius(14), s.Background(ink.hover),
-						ui.LivePose(func() s.Transform { return s.Transform{Y: pos.Get() * (rowH + rowGap)} }), ui.LiveOpacity(func() float32 { return 1 - lift() }))
-				})
+				// Keep the highlight under the text, in the same ink while
+				// moving between options as when the pointer comes to rest.
 				for i, v := range options {
 					row := ui.ButtonBase().Role(ui.RoleOption).Label(v).FocusRing(false).AccessSelected(func() bool { return at() == v }).
-						Style(s.Height(rowH), s.PaddingX(10), s.Gap(8), s.Radius(14), s.Align(s.Center), s.Shrink(0), s.FontSize(13))
+						Style(s.Height(rowH), s.PaddingX(10), s.Gap(8), s.Radius(14), s.Align(s.Center), s.Shrink(0), s.FontSize(13),
+							s.Background(s.Transparent), s.When(func() bool { return hl.Get() == i }, s.Background(ink.hover)),
+							s.Pressed(s.Background(ink.press)), s.When(a.motion != motionOff, turnColors))
 					if v == o.at() {
 						row.AutoFocus()
 					}
@@ -671,7 +660,7 @@ func (a *app) valueSelect(o choice) ui.Element {
 						if on {
 							hl.Set(i)
 						}
-					}).OnPress(held.Set).OnClick(func() {
+					}).OnClick(func() {
 						open.Set(false)
 						if v != o.at() || o.note != nil && o.note(v) != "" {
 							o.pick(v)
@@ -681,11 +670,6 @@ func (a *app) valueSelect(o choice) ui.Element {
 						named(just(v), s.Grow(1))
 						ui.Show(func() bool { return at() == v }, func() { ui.Icon(iconCheck).Style(square(14), s.Shrink(0), s.TextColor(pal.accent)) })
 					})
-				}
-				if liquid {
-					a.liquidLens(func() ui.Rect {
-						return ui.Rect{Y: pos.Get() * (rowH + rowGap), W: wide - 2*pad, H: rowH}
-					}, lift, 0.04, 0.2)
 				}
 			})
 		})

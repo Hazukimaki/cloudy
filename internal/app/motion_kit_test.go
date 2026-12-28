@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -447,43 +446,31 @@ func TestLensLandsWithTheHighlight(t *testing.T) {
 	}
 }
 
-// In the select itself, the highlight landed on another option is no lens:
-// the row under it shows as before. Held there, it rises into one, larger
-// than its row, which shows over the row under.
-func TestSelectLensLandsWithTheHighlight(t *testing.T) {
-	chosen := "标准"
+// Hovering a different option must leave the choice and keyboard position
+// alone until the listener confirms one.
+func TestSelectHoverThenChooseWithKeys(t *testing.T) {
+	chosen := "较高"
 	_, tt := selectApp(&chosen, style.Padding(10))
 	tt.Frame()
 	if err := tt.Click("音质"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
-	row, _ := tt.Find("较高")
-	// under is the top of the row below, past where a highlight reaches.
-	under := func() (out []byte) {
-		img := tt.Image()
-		k := float32(img.Bounds().Dx()) / 400
-		for y := int((row.Y + row.H + 2) * k); y < int((row.Y+row.H+4)*k); y++ {
-			p := img.RGBAAt(int((row.X+row.W/2)*k), y)
-			out = append(out, p.R, p.G, p.B)
-		}
-		return out
+	if err := tt.Hover("无损"); err != nil {
+		t.Fatal(err)
 	}
-	rest := under()
-	tt.MoveTo(row.Center())
-	settle(tt)
-	if !bytes.Equal(under(), rest) {
-		t.Error("landed, the highlight is still a lens")
+	if chosen != "较高" {
+		t.Fatalf("hover chose %q", chosen)
 	}
-	tt.Press(row.Center(), 0)
-	settle(tt)
-	if bytes.Equal(under(), rest) {
-		t.Error("held, the highlight is no lens")
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if chosen != "极高" {
+		t.Fatalf("Down and Enter after hovering chose %q", chosen)
 	}
 }
 
-// At rest, the select's highlight shows on its option: drawn under the
-// lens's way, its color is the hover's, not a fraction of it.
+// At rest, the select's highlight covers the chosen option.
 func TestSelectHighlightShowsAtRest(t *testing.T) {
 	chosen := "标准"
 	_, tt := selectApp(&chosen, style.Padding(10))
