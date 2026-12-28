@@ -70,6 +70,23 @@ func TestParseSupport(t *testing.T) {
 	if d.Updates != 37 || d.Feedback != 5 || len(d.Supporters) != 1 || d.Supporters[0].Name != "柚子" {
 		t.Errorf("%+v", d)
 	}
+	if !showsSupport {
+		for _, path := range []string{"support/supporters.json", "support/wechat.png", "support/alipay.png"} {
+			if _, err := supportFiles.ReadFile(path); err == nil {
+				t.Errorf("support asset %s should not be embedded when showsSupport is false", path)
+			}
+		}
+		if e := embeddedSupport(); len(e.Supporters) != 0 || e.Updates != 0 {
+			t.Errorf("embedded %+v, want empty", e)
+		}
+		if codes := supportCodes(); codes[0] != nil || codes[1] != nil {
+			t.Errorf("pay codes should not be embedded when showsSupport is false")
+		}
+		if supportInitial("midnight") != "M" || supportInitial("") != "?" || supportInitial("云边") != "云" || supportInitial("꧁꫞「Six」☬「Seven」꫞꧂") != "S" || supportInitial("꧁꧂") != "꧁" {
+			t.Error("initials")
+		}
+		return
+	}
 	if _, err := supportFiles.ReadFile("support/supporters.json"); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +164,9 @@ func TestSupportHalls(t *testing.T) {
 // Past a hundred, the page shows the second hall, with a switch to the
 // first and back, in the page and in the whole wall.
 func TestSupportWallSecondHall(t *testing.T) {
+	if !showsSupport {
+		t.Skip("support wall is hidden in this build")
+	}
 	a := newTestApp()
 	var sup []supporter
 	for i := 1; i <= 105; i++ {
@@ -200,6 +220,9 @@ func TestSupportWallSecondHall(t *testing.T) {
 // The whole wall lists every name; one clicked has its seat's ticket show,
 // and shows whole where its row cuts it short.
 func TestSupportWallNames(t *testing.T) {
+	if !showsSupport {
+		t.Skip("support wall is hidden in this build")
+	}
 	a := newTestApp()
 	long := "꧁꫞「Six」☬「Seven」꫞꧂ 一个很长很长很长很长很长很长很长很长的名字"
 	sup := []supporter{{Name: long, No: 1}}
@@ -244,6 +267,29 @@ func TestSupportWallNames(t *testing.T) {
 // The strip under 关于 opens the page in its place; the page shows the
 // wall GitHub holds, and goes back; another category leaves it.
 func TestSupportPage(t *testing.T) {
+	if !showsSupport {
+		a := newTestApp()
+		a.support = supportState{read: true, fetched: true, data: supportData{Updates: 38, Supporters: []supporter{{Name: "云边的猫"}}}}
+		a.settings = defaultSettings()
+		a.settingsView.open, a.settingsView.tab = true, settingsAbout
+		tt := ui.NewTester(a.view, 1180, 820)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		if tt.HasText("去支持") || tt.HasText("支持 Cloudy") || tt.HasText("位朋友支持过") {
+			t.Fatal("关于 still shows the hidden support strip")
+		}
+		a.openSupport()
+		if a.support.page {
+			t.Fatal("openSupport opened the hidden support page")
+		}
+		a.settingsView.query = "赞助"
+		a.redraw()
+		tt.Frame()
+		if tt.HasText("去支持") || tt.HasText("支持 Cloudy") {
+			t.Fatal("settings search still exposes the hidden support strip")
+		}
+		return
+	}
 	a := newTestApp()
 	// As read from GitHub: posts are dropped in tests.
 	a.support = supportState{read: true, fetched: true, data: supportData{Updates: 38, Supporters: []supporter{{Name: "云边的猫", Note: "丝绸背景太好看了"}}}}
@@ -312,10 +358,20 @@ func TestSupportPage(t *testing.T) {
 func TestSupportWallKeepsEmbedded(t *testing.T) {
 	old := fetchSupport
 	defer func() { fetchSupport = old }()
-	fetchSupport = func(context.Context) (supportData, error) { return supportData{}, errors.New("offline") }
+	called := false
+	fetchSupport = func(context.Context) (supportData, error) {
+		called = true
+		return supportData{}, errors.New("offline")
+	}
 	a := newTestApp()
 	d := a.supportWall()
 	time.Sleep(20 * time.Millisecond) // the fetch fails; without a window its post is dropped anyway
+	if !showsSupport {
+		if called || len(d.Supporters) != 0 {
+			t.Errorf("hidden support wall fetched=%v data=%+v", called, *d)
+		}
+		return
+	}
 	if d.Updates != embeddedSupport().Updates {
 		t.Errorf("%+v", *d)
 	}
@@ -329,6 +385,16 @@ func TestWhatsNewOffersSupport(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
+	if !showsSupport {
+		if tt.HasText("支持一下 nya") || tt.HasText("喜欢这次更新？支持一下 nya") {
+			t.Fatal("更新公告 still shows the hidden support line")
+		}
+		okBtn, found := tt.Find("知道了")
+		if !found || okBtn.X < 600 {
+			t.Fatalf("知道了 button not right-aligned: found=%v rect=%+v", found, okBtn)
+		}
+		return
+	}
 	if err := tt.Click("支持一下 nya"); err != nil {
 		t.Fatal(err)
 	}

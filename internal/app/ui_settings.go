@@ -838,7 +838,7 @@ func (a *app) settingsBody() {
 			body := func() {
 				if k.query == "" {
 					cat := settingsCategories[a.settingsView.tab]
-					if a.settingsView.tab == settingsAbout && a.support.page {
+					if showsSupport && a.settingsView.tab == settingsAbout && a.support.page {
 						// 支持 Cloudy, in place of 关于's page, which it goes back to.
 						col := ui.Column()
 						if rises && a.motion != motionOff {

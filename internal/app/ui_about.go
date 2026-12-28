@@ -28,7 +28,9 @@ func (a *app) settingsAboutPage(k *settingsKit) {
 			a.updateRows(k)
 		}
 	})
-	k.bare("", supportWords, func() { a.supportStrip(k) })
+	if showsSupport {
+		k.bare("", supportWords, func() { a.supportStrip(k) })
+	}
 	a.talkGroup(k)
 	words := "源码 开源 GitHub AGPL 原项目 " + appOriginName
 	if a.showsPlugins() {
