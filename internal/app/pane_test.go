@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/png"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -306,5 +308,72 @@ func TestRisenMenuGrowsOutOfThePointer(t *testing.T) {
 		a.redraw()
 		tt.Advance(time.Second)
 		tt.Frame()
+	}
+}
+
+// A long popup menu hides its scrollbar so right-aligned notes are never
+// covered, while still scrolling under the mouse wheel.
+func TestMenuScrollsWithoutScrollbar(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Motion = "off"
+	acts := [][]menuAction{
+		{
+			{label: "音效", note: "关闭", icon: iconSparkles, do: func() {}},
+			{label: "音质", note: "Hi-Res", icon: iconHeadphones, do: func() {}},
+			{label: "点歌到一起听", note: "3 人", icon: iconTogether, do: func() {}},
+		},
+		{
+			{label: "复制歌名", icon: iconCopy, do: func() {}},
+			{label: "复制歌名和歌手", icon: iconCopy, do: func() {}},
+			{label: "复制链接", icon: iconLink, do: func() {}},
+		},
+		{
+			{label: "从本地删除", icon: iconTrash, do: func() {}},
+			{label: "下载歌词", icon: iconLyrics, do: func() {}},
+			{label: "使用本地歌词文件", icon: iconLyrics, do: func() {}},
+			{label: "下载封面", icon: iconDownload, do: func() {}},
+		},
+		{
+			{label: "Silvrskye", note: "歌手", icon: iconUser, do: func() {}},
+			{label: "Touhou Colours", note: "专辑", icon: iconAlbum, do: func() {}},
+		},
+	}
+	tt := ui.NewTester(a.view, 900, 420)
+	tt.Frame()
+	a.openMenu(200, 20, 20, false, acts, nil)
+	a.redraw()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	before, ok := tt.Find("音效")
+	if !ok {
+		t.Fatal("menu first item not found")
+	}
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		save := func(name string, dark bool) {
+			tt.SetDark(dark)
+			a.redraw()
+			tt.Frame()
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("menu-noscroll-light.png", false)
+		save("menu-noscroll-dark.png", true)
+		tt.SetDark(false)
+		a.redraw()
+		tt.Frame()
+	}
+	tt.Wheel(before.Center(), 0, 160, false, 0)
+	tt.Frame()
+	after, ok := tt.Find("音效")
+	if !ok || after.Y >= before.Y {
+		t.Fatalf("expected wheel to scroll overflowing menu: before=%+v after=%+v ok=%v", before, after, ok)
 	}
 }
