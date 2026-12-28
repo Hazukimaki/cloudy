@@ -251,13 +251,7 @@ func (a *app) pageImageRows(k *settingsKit) {
 				}
 				return set.PageImageLabel
 			})).Style(style.FontSize(13), style.TextColor(k.ink.muted), style.SingleLine(true), style.MaxWidth(180))
-			bg := inkTo(func() style.Color {
-				if o.hovered != nil && o.hovered() {
-					return k.ink.hover
-				}
-				return style.Transparent
-			}, motionHover)
-			ui.Box().Key("page-gallery-chevron").Style(square(30), style.Radius(999), centered, style.Shrink(0), style.Background(bg.Get)).Children(func() {
+			ui.Box().Key("page-gallery-chevron").Style(square(30), centered, style.Shrink(0)).Children(func() {
 				ui.Icon(iconForward).Style(square(13), style.TextColor(k.ink.muted))
 			})
 		})
