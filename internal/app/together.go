@@ -80,15 +80,22 @@ type togetherState struct {
 	songs   int       // the songs they heard, here
 
 	// The panel.
-	open    bool
-	song    *music.Track // the song its menu opened it on, to start from
-	pasting bool
-	linkBox ui.Element
-	link    string // what was typed or pasted in it
-	clip    string // an invitation found on the clipboard as it opened
-	friends []music.User
-	asked   bool            // whether friends were asked for, this account
-	invited map[string]bool // by user ID
+	open           bool
+	song           *music.Track // the song its menu opened it on, to start from
+	pasting        bool
+	linkBox        ui.Element
+	link           string // what was typed or pasted in it
+	clip           string // an invitation found on the clipboard as it opened
+	friends        []music.User
+	asked          bool            // whether friends were asked for, this account
+	friendsLoading bool            // loading full friend list in background
+	friendsOpen    bool            // whether 邀请好友 is expanded inside a room
+	friendsQuery   string          // search filter inside 邀请好友
+	invited        map[string]bool // by user ID
+	mmembers       []music.User    // full active member list from MultiMembers
+	mmembersRoom   string          // room ID mmembers belongs to
+	mmembersAt     time.Time       // when mmembers was last refreshed
+	mmembersAsking bool            // a MultiMembers fetch is in flight
 
 	// The dialog that says the room ended.
 	endOpen bool
@@ -728,6 +735,8 @@ func (a *app) togetherLeft(end togetherEnd) {
 	t.mshared = nil
 	t.mredHeart = ""
 	t.mcur, t.mqueue, t.mtracks, t.musers, t.muserAsked, t.mliked, t.mtopped, t.mlocalPaused = music.MultiRoomSong{}, nil, nil, nil, nil, nil, nil, false
+	t.mmembers, t.mmembersRoom, t.mmembersAt, t.mmembersAsking = nil, "", time.Time{}, false
+	t.friendsOpen, t.friendsQuery = false, ""
 	t.told, t.them = togetherTold{}, togetherTold{}
 	t.toldTrack, t.opening, t.localOnly = nil, false, false
 	t.invited = nil
@@ -748,6 +757,7 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	t := &a.together
 	a.togetherStop()
 	t.in, t.room, t.fresh, t.natural = true, room, true, false
+	t.friendsOpen, t.friendsQuery = false, ""
 	if t.invited == nil {
 		t.invited = map[string]bool{}
 	}
@@ -1141,11 +1151,13 @@ func (a *app) openTogether(tr *music.Track) {
 		return
 	}
 	t.open, t.song, t.pasting, t.link = true, tr, false, ""
+	t.friendsQuery = ""
 	if t.in && t.multi {
 		if t.chat.tab == 1 {
 			t.chat.unread = 0
 		}
 		a.refreshRoomHistory(time.Now())
+		a.refreshMultiMembers(false)
 	}
 	t.clip = ""
 	if !t.in {
@@ -1158,49 +1170,116 @@ func (a *app) openTogether(tr *music.Track) {
 	a.redraw()
 }
 
-// loadTogetherFriends asks for those the listener has private messages
-// with, to invite: NetEase has no list of friends to ask for.
+// loadTogetherFriends loads all friends the listener can invite: mutual
+// follows from the source (when supported) merged with all private-message
+// contacts, without system accounts.
 func (a *app) loadTogetherFriends() {
 	t := &a.together
-	if t.asked || a.profile == nil {
+	if a.profile == nil {
+		return
+	}
+	selfID := a.profile.ID
+	if len(a.dm.contacts) > 0 {
+		t.friends = mergeFriends(selfID, t.friends, friendsOf(a.dm.contacts))
+	}
+	if t.asked {
+		return
+	}
+	ext := accountExtensions()
+	mf, hasMutual := ext.MultiTogether.(music.MultiFriends)
+	hasDM := ext.Messages != nil
+	if !hasMutual && !hasDM {
 		return
 	}
 	t.asked = true
-	if len(a.dm.contacts) > 0 {
-		t.friends = friendsOf(a.dm.contacts)
-		return
+	t.friendsLoading = true
+	accountGen := a.accountGen
+	var client privateMessageBackend
+	if hasDM {
+		client = newPrivateMessageBackend()
 	}
-	if accountExtensions().Messages == nil {
-		return
-	}
-	gen, client := t.gen, newPrivateMessageBackend()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		page, err := client.Conversations(ctx, 0)
-		if err != nil {
-			return
+		var mutual []music.User
+		if hasMutual {
+			if list, err := mf.Friends(ctx); err == nil {
+				mutual = list
+			}
+		}
+		var convs []music.Conversation
+		if client != nil {
+			offset := 0
+			for range 5 {
+				page, err := client.Conversations(ctx, offset)
+				if err != nil {
+					break
+				}
+				convs = append(convs, page.Items...)
+				if !page.More || len(page.Items) == 0 || page.Next <= offset {
+					break
+				}
+				offset = page.Next
+			}
 		}
 		a.post(func() {
-			if gen == a.together.gen {
-				a.together.friends = friendsOf(page.Items)
+			if accountGen != a.accountGen {
+				return
 			}
+			a.together.friendsLoading = false
+			a.together.friends = mergeFriends(selfID, mutual, friendsOf(convs), friendsOf(a.dm.contacts))
 		})
 	}()
 }
 
-// friendsOf is the people of conversations, the latest first, up to four,
-// without system accounts.
+// friendsOf returns all non-system people from conversations, latest first.
 func friendsOf(convs []music.Conversation) []music.User {
 	var out []music.User
+	seen := make(map[string]bool, len(convs))
 	for _, c := range convs {
 		u := c.User
-		if u.Name == "" || u.ID == "" || u.System {
+		if u.Name == "" || u.ID == "" || u.System || seen[u.ID] {
 			continue
 		}
+		seen[u.ID] = true
 		out = append(out, u)
-		if len(out) == 4 {
-			break
+	}
+	return out
+}
+
+// mergeFriends combines friend groups in priority order, deduplicating by ID
+// and excluding system accounts and self.
+func mergeFriends(selfID string, groups ...[]music.User) []music.User {
+	var out []music.User
+	idx := map[string]int{}
+	for _, g := range groups {
+		for _, u := range g {
+			if u.ID == "" || u.Name == "" || u.System || u.ID == selfID {
+				continue
+			}
+			if at, ok := idx[u.ID]; ok {
+				if out[at].ImageURL == "" && u.ImageURL != "" {
+					out[at].ImageURL = u.ImageURL
+				}
+				continue
+			}
+			idx[u.ID] = len(out)
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// filterFriends filters friends by a case-insensitive substring match on Name.
+func filterFriends(friends []music.User, query string) []music.User {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return friends
+	}
+	var out []music.User
+	for _, u := range friends {
+		if strings.Contains(strings.ToLower(u.Name), q) {
+			out = append(out, u)
 		}
 	}
 	return out

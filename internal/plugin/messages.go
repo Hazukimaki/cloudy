@@ -130,6 +130,14 @@ func (s multiTogether) WaitList(ctx context.Context, room string) ([]music.Multi
 	return result[[]music.MultiRoomSong](ctx, s.Plugin, "cloudy.multiTogether.waitList", args{"room": room})
 }
 
+func (s multiTogether) Friends(ctx context.Context) ([]music.User, error) {
+	return result[[]music.User](ctx, s.Plugin, "cloudy.multiTogether.friends", args{})
+}
+
+func (s multiTogether) Members(ctx context.Context, room string) ([]music.User, error) {
+	return result[[]music.User](ctx, s.Plugin, "cloudy.multiTogether.members", args{"room": room})
+}
+
 func (s multiTogether) Operate(ctx context.Context, room string, op music.MultiSongOp) (music.MultiSongOpResult, error) {
 	return result[music.MultiSongOpResult](ctx, s.Plugin, "cloudy.multiTogether.operate", args{"room": room, "op": op})
 }
