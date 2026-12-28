@@ -45,7 +45,7 @@ func share(method string) bool {
 		"cloudy.together.create", "cloudy.together.accept", "cloudy.together.invite", "cloudy.together.heartbeat",
 		"cloudy.together.send", "cloudy.together.replace", "cloudy.together.end",
 		"cloudy.multiTogether.create", "cloudy.multiTogether.join", "cloudy.multiTogether.invite",
-		"cloudy.multiTogether.heartbeat", "cloudy.multiTogether.operate", "cloudy.multiTogether.leave",
+		"cloudy.multiTogether.heartbeat", "cloudy.multiTogether.waitList", "cloudy.multiTogether.operate", "cloudy.multiTogether.leave",
 		"cloudy.cloud.delete", "cloudy.cloud.upload", "cloudy.scrobble.start", "cloudy.scrobble.end":
 		return false
 	}
@@ -69,7 +69,7 @@ func callBudget(ctx context.Context, method string) time.Duration {
 	case "cloudy.together.sync", "cloudy.together.heartbeat", "cloudy.together.send", "cloudy.together.replace",
 		"cloudy.multiTogether.heartbeat", "cloudy.multiTogether.status":
 		return 3 * time.Second
-	case "cloudy.multiTogether.operate":
+	case "cloudy.multiTogether.operate", "cloudy.multiTogether.waitList":
 		return 5 * time.Second
 	case "cloudy.download.stream":
 		return 10 * time.Second

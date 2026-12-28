@@ -312,7 +312,7 @@ func (a *app) trayPopupView() {
 				card.Style(s.Radius(20), s.Background(bg), s.BorderWidth(.5), s.BorderColor(edge))
 			}
 			card.Children(func() {
-				ui.ScrollView().Role(ui.RoleMenu).Label("托盘菜单").FocusGroup(ui.Vertical).
+				ui.ScrollView().Scrollbars(false).Role(ui.RoleMenu).Label("托盘菜单").FocusGroup(ui.Vertical).
 					Style(s.Grow(1), s.MinHeight(0), s.Padding(6), s.Gap(1)).Children(func() { a.trayRows(l) })
 			})
 		})

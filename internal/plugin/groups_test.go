@@ -114,6 +114,10 @@ export const cloudy = {
       if (room === "gone") throw {code: "roomEnded", message: ""};
       return {nextMs: 30000, onlineSeconds: 60, playback: {play: {song: "10", bizId: "b10"}, playedMs: 8000, version: 4}};
     },
+    waitList: ({room}) => {
+      note("multiWaitList", {room});
+      return [{song: "20", bizId: "b20", rcmdUid: "2", rcmdName: "Friend"}, {song: "30", bizId: "b30", system: true}];
+    },
     operate: ({room, op}) => {
       note("multiOperate", {room, op});
       return {ok: true, message: "ok", bizId: "b99", nextAddMs: 2000, playback: {play: {song: op.song, bizId: "b99"}, version: 5}};
@@ -290,6 +294,10 @@ func TestMultiTogetherGroup(t *testing.T) {
 	if _, err = m.Heartbeat(ctx, "gone"); err != music.ErrRoomEnded {
 		t.Fatal(err)
 	}
+	waitList, err := m.(music.MultiQueue).WaitList(ctx, "mr1")
+	if err != nil || len(waitList) != 2 || waitList[0].Song != "20" || waitList[0].RcmdName != "Friend" || !waitList[1].System {
+		t.Fatal(waitList, err)
+	}
 	opRes, err := m.Operate(ctx, "mr1", music.MultiSongOp{Type: music.MultiOpAdd, Song: "300"})
 	if err != nil || !opRes.OK || opRes.BizID != "b99" || opRes.Playback == nil || opRes.Playback.Version != 5 {
 		t.Fatal(opRes, err)
@@ -300,6 +308,7 @@ func TestMultiTogetherGroup(t *testing.T) {
 	seen, err := p.Suggest(ctx, "")
 	want := []string{
 		`multiInvite {"room":"mr1","users":["3","4"]}`,
+		`multiWaitList {"room":"mr1"}`,
 		`multiOperate {"room":"mr1","op":{"type":"ADD","song":"300"}}`,
 		`multiLeave {"room":"mr1"}`,
 	}

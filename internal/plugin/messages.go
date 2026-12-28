@@ -126,6 +126,10 @@ func (s multiTogether) Heartbeat(ctx context.Context, room string) (music.MultiR
 	return result[music.MultiRoomBeat](ctx, s.Plugin, "cloudy.multiTogether.heartbeat", args{"room": room})
 }
 
+func (s multiTogether) WaitList(ctx context.Context, room string) ([]music.MultiRoomSong, error) {
+	return result[[]music.MultiRoomSong](ctx, s.Plugin, "cloudy.multiTogether.waitList", args{"room": room})
+}
+
 func (s multiTogether) Operate(ctx context.Context, room string, op music.MultiSongOp) (music.MultiSongOpResult, error) {
 	return result[music.MultiSongOpResult](ctx, s.Plugin, "cloudy.multiTogether.operate", args{"room": room, "op": op})
 }

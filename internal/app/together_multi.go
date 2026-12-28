@@ -768,14 +768,14 @@ func (a *app) togetherMultiOperate(op music.MultiSongOp, okMsg string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		follow, msg, err := ms.Operate(ctx, op)
-		if op.Type == music.MultiOpRemove && err == nil && follow == nil {
-			// A successful removal may be acknowledged without a queue.
-			// Refresh immediately under ctx, without treating a failed refresh as a failed removal.
+		if (op.Type == music.MultiOpAdd || op.Type == music.MultiOpTop || op.Type == music.MultiOpRemove) && err == nil && follow == nil {
+			// A successful queue mutation may be acknowledged without a full queue snapshot.
+			// Refresh immediately under ctx, without treating a failed refresh as a failed op.
 			var refreshErr error
 			follow, refreshErr = ms.Refresh(ctx)
 			if errors.Is(refreshErr, together.ErrEnded) {
 				err = refreshErr
-			} else if refreshErr != nil {
+			} else if refreshErr != nil && op.Type == music.MultiOpRemove {
 				msg = "已移除，待播列表稍后刷新"
 			}
 		}

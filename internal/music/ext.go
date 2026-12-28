@@ -752,6 +752,12 @@ type MultiChatSender interface {
 	MsgSend(ctx context.Context, room, chatID, text, viewer string) error
 }
 
+// MultiQueue is optional: sources whose status and heartbeat only return a
+// short preview of upcoming tracks can return the full waiting queue.
+type MultiQueue interface {
+	WaitList(ctx context.Context, room string) ([]MultiRoomSong, error)
+}
+
 // MultiChatMessage identifies one room event by sender and millisecond timestamp.
 type MultiChatMessage struct {
 	UID      string `json:"uid"`
