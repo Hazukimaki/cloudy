@@ -459,6 +459,9 @@ func TestFeedbackMailClosed(t *testing.T) {
 	if feedbackMailOpen {
 		t.Skip("the mail is open")
 	}
+	if !showsTalk {
+		t.Skip("交流与反馈 is hidden on this fork")
+	}
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.open, a.settingsView.tab = true, settingsAbout
