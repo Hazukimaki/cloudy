@@ -227,13 +227,11 @@ func (a *app) nLikeButton(l *live, tr func() *music.Track, size func() float32, 
 func (a *app) heartOf(l *live, tr func() *music.Track, size func() float32, color, likedColor func() s.Color, outline, filled func() *ui.SVG) ui.Element {
 	tr = from(l, tr)
 	liked := ui.NewMemo(func() bool { t := tr(); return t != nil && a.isLiked(t) })
-	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	// The burst goes on a wrapper, which the heart's pop does not scale.
-	wrap := ui.Box().Style(s.Width(plus(size, 16)), s.Height(plus(size, 16)), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center))
-	bursting, start := false, time.Time{}
+	wrap := ui.Box().Style(s.Width(plus(size, 16)), s.Height(plus(size, 16)), s.Shrink(0), centered)
+	pose, pop := likePop(wrap, size, likedColor)
 	wrap.Children(func() {
 		ui.Show(func() bool { t := tr(); return t != nil && !heartless(t) }, func() {
-			ui.Box().Style(ui.LivePose(func() s.Transform { return s.Transform{Scale: pop.Get()} })).Children(func() {
+			ui.Box().Style(pose).Children(func() {
 				a.nIconButton(func() *ui.SVG {
 					if liked.Get() {
 						return filled()
@@ -257,22 +255,26 @@ func (a *app) heartOf(l *live, tr func() *music.Track, size func() float32, colo
 					if t == nil {
 						return
 					}
-					switch {
-					case a.profile == nil:
-					case liked.Peek():
-						pop.Jump(0.8)
-						pop.Set(1)
-					default:
-						pop.Jump(0.2)
-						pop.Set(1)
-						bursting, start = true, time.Time{}
-						wrap.Repaint()
+					if a.profile != nil {
+						pop(!liked.Peek())
 					}
 					a.toggleLike(t)
 				}))
 			})
 		})
 	})
+	ui.Effect(func() {
+		if t := tr(); t != nil && t.IsEpisode() {
+			a.askProgramLikes([]music.Ref{t.EpisodeRef()})
+		}
+	})
+	return wrap
+}
+
+// likePop scales just the icon and draws the burst on its unscaled wrapper.
+func likePop(wrap ui.Element, size func() float32, likedColor func() s.Color) (s.Attr, func(bool)) {
+	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	bursting, start := false, time.Time{}
 	wrap.DrawOver(drawn(func(p painter, r ui.Rect) {
 		if !bursting {
 			return
@@ -284,12 +286,17 @@ func (a *app) heartOf(l *live, tr func() *music.Track, size func() float32, colo
 			p.AnimationFrame()
 		}
 	}))
-	ui.Effect(func() {
-		if t := tr(); t != nil && t.IsEpisode() {
-			a.askProgramLikes([]music.Ref{t.EpisodeRef()})
+	pose := ui.LivePose(func() s.Transform { return s.Transform{Scale: pop.Get()} })
+	return pose, func(liking bool) {
+		if liking {
+			pop.Jump(0.2)
+			bursting, start = true, time.Time{}
+			wrap.Repaint()
+		} else {
+			pop.Jump(0.8)
 		}
-	})
-	return wrap
+		pop.Set(1)
+	}
 }
 
 // nArtistLinks is artistLinks of the track tr is.
