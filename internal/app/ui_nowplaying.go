@@ -1080,9 +1080,9 @@ func (a *app) lyricsPane(v *npView) {
 				},
 				// Under the hot comment, gone, not drawn faint.
 				hidden: func() bool { return q.dim() > 0.98 },
+				calm:   v.calm,
 			})
 			a.lyricFace(scroll)
-			npFadeBar(scroll, v.calm)
 		}
 		a.quietCard(q, func() float32 { return v.h() * 0.18 })
 	})
@@ -1287,8 +1287,9 @@ type timedLines struct {
 	menu   func(ui.Element, lyrics.Line)
 	style  func(pane ui.Rect) linesStyle
 	hidden func() bool
-	dots   bool   // three dots stand through a long break (#428)
-	foot   func() // what follows the lines
+	calm   func() float32 // Now Playing calmness, if shown there
+	dots   bool           // three dots stand through a long break (#428)
+	foot   func()         // what follows the lines
 }
 
 // sungAt is where the lyrics are: the line sung, -1 for none, and the line
@@ -1393,6 +1394,23 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	}
 
 	hovered := hovering(scroll)
+	wheeled := ui.NewSignal(false)
+	c, stopWheel := ui.Current(), func() {}
+	scroll.OnScroll(func(ui.ScrollEvent) bool {
+		stopWheel()
+		if t.calm == nil || npCalmFade(ui.Untrack(t.calm)) < 1 {
+			// Enable bars before the scroll container handles the wheel so the
+			// native scroll-bar flash still appears for wheel scrolling.
+			scroll.Scrollbars(true)
+		}
+		wheeled.Set(true)
+		stopWheel = c.After(1100*time.Millisecond, func() { wheeled.Set(false) })
+		return false
+	})
+	npFadeBarWhen(scroll, t.calm, func() bool {
+		h, w := hovered.Get(), wheeled.Get()
+		return h || w
+	})
 	placed := ui.NewSignal(false)
 	aim := func() {
 		at, st, l := at.Peek(), style.Peek(), laid.Peek()
