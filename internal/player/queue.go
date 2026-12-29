@@ -1,6 +1,7 @@
 package player
 
 import (
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -14,8 +15,12 @@ import (
 // already queued move there, the others join the queue. With nothing
 // playing, the first of them starts. It returns how many it placed.
 func (p *Player) PlayNext(tracks []music.Track) int {
+	wasEmpty := len(p.queue) == 0
 	placed := p.placeNext(tracks)
 	if placed > 0 {
+		if wasEmpty {
+			p.queueGen++
+		}
 		if p.track == nil {
 			p.load(max(p.at, 0))
 		} else {
@@ -173,6 +178,7 @@ func (p *Player) ClearUpcoming() {
 	if p.radio != "" || p.feed != nil {
 		p.endRadio()
 	}
+	p.queueGen++
 	if p.track == nil || p.at < 0 || p.at >= len(p.order) {
 		p.queue, p.order, p.at = nil, nil, -1
 		p.sync()
@@ -194,6 +200,7 @@ func (p *Player) Clear() {
 	}
 	p.tellListened(false)
 	p.stop()
+	p.queueGen++
 	p.queue, p.order, p.at = nil, nil, -1
 	p.track, p.playing, p.err, p.awaiting = nil, false, "", false
 	p.lyrics, p.lyricsLoaded, p.lyricsFailed = nil, false, false
@@ -213,4 +220,30 @@ func (p *Player) Retrack(fix func(*music.Track)) {
 	if p.track != nil {
 		fix(p.track)
 	}
+}
+
+// AppendQueue appends newly loaded tracks of an already-playing list to the
+// active queue without disturbing the current track or history. In shuffle
+// mode, the new tracks are mixed into the upcoming play order.
+func (p *Player) AppendQueue(tracks []music.Track) int {
+	if len(tracks) == 0 || len(p.queue) == 0 {
+		return 0
+	}
+	start := len(p.queue)
+	p.queue = append(p.queue, tracks...)
+	added := make([]int, len(tracks))
+	for i := range added {
+		added[i] = start + i
+	}
+	if p.shuffle && p.at >= 0 && p.at < len(p.order) {
+		tail := make([]int, 0, len(p.order)-p.at-1+len(added))
+		tail = append(tail, p.order[p.at+1:]...)
+		tail = append(tail, added...)
+		rand.Shuffle(len(tail), func(i, j int) { tail[i], tail[j] = tail[j], tail[i] })
+		p.order = append(p.order[:p.at+1], tail...)
+	} else {
+		p.order = append(p.order, added...)
+	}
+	p.sync()
+	return len(tracks)
 }
