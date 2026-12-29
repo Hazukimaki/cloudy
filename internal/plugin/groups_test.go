@@ -43,6 +43,17 @@ func TestNewErrorCodes(t *testing.T) {
 const groupsScript = `const seen = [];
 const note = (name, a) => { seen.push(name + " " + JSON.stringify(a)); return null; };
 export const cloudy = {
+  social: {
+    user: ({id}) => ({id, follows: 8, canListFollows: id === "9"}),
+    connections({user, kind, cursor, limit, signal}) {
+      if (cursor === "wait") {
+        host.emit("waiting", null);
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("aborted"))));
+      }
+      if (user !== "9" || kind !== "following" || cursor !== "c1" || limit !== 30) return {private: true};
+      return {users: [{id: "10", name: "Ten", mutual: true}], cursor: "c2"};
+    },
+  },
   membership: { importCookie({text}) { if (text !== "valid") throw {code:"signIn"}; return {id:"1"}; } },
   messages: {
     conversations: ({offset}) => ({items: [{user: {id: "7", name: "Seven"}, summary: "hi", time: 5, unread: 0}], more: true, next: offset + 1}),
@@ -135,13 +146,42 @@ export function signOut() {}
 `
 
 func groupsPlugin(t *testing.T, h Host) *Plugin {
-	dir, data := write(t, `{"id":"groups","cloudy":{"api":1,"extensions":{"membership":1,"messages":1,"together":1,"multiTogether":1},"services":["emit"]}}`, groupsScript)
+	dir, data := write(t, `{"id":"groups","cloudy":{"api":1,"extensions":{"membership":1,"social":1,"messages":1,"together":1,"multiTogether":1},"services":["emit"]}}`, groupsScript)
 	p, err := Load(dir, data, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
 	return p
+}
+
+// The source chooses which counts open, receives its opaque cursor back,
+// and loses access to in-flight requests when the listener signs out.
+func TestSocialConnections(t *testing.T) {
+	events := make(chan string, 1)
+	p := groupsPlugin(t, Host{Emit: func(_, topic string, _ json.RawMessage) { events <- topic }})
+	s, ctx := p.Ext().Social, t.Context()
+	u, err := s.User(ctx, "9")
+	if err != nil || u == nil || !u.CanListFollows || u.CanListFollowers || u.Follows != 8 {
+		t.Fatal(u, err)
+	}
+	lists := s.(music.SocialConnections)
+	page, err := lists.Connections(ctx, u.ID, music.UserFollowing, 30, "c1")
+	if err != nil || page == nil || page.Cursor != "c2" || len(page.Users) != 1 || page.Users[0].ID != "10" || !page.Users[0].Mutual {
+		t.Fatal(page, err)
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := lists.Connections(ctx, u.ID, music.UserFollowing, 30, "wait")
+		waiting <- err
+	}()
+	take(t, events)
+	if err := p.SignOut(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(t, waiting); err != music.ErrNoSource {
+		t.Fatal(err)
+	}
 }
 
 // Each messages call reaches cloudy.messages with its arguments, and back.

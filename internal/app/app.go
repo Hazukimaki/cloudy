@@ -46,6 +46,8 @@ type route struct {
 	page pageKind
 	// ref is the playlist, artist, album, user or podcast the page shows.
 	ref music.Ref
+	// connections selects a following or followers list within a profile.
+	connections music.ConnectionKind
 	// query and kind are what a search page searched for.
 	query string
 	kind  music.SearchKind

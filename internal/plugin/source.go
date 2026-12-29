@@ -516,6 +516,10 @@ func (s social) User(ctx context.Context, id string) (*music.User, error) {
 	return result[*music.User](ctx, s.Plugin, "cloudy.social.user", args{"id": id})
 }
 
+func (s social) Connections(ctx context.Context, user string, kind music.ConnectionKind, limit int, cursor string) (*music.ConnectionPage, error) {
+	return result[*music.ConnectionPage](ctx, s.Plugin, "cloudy.social.connections", args{"user": user, "kind": kind, "limit": limit, "cursor": cursor})
+}
+
 func (s social) Events(ctx context.Context, user string, limit int, before int64) (*music.EventPage, error) {
 	return result[*music.EventPage](ctx, s.Plugin, "cloudy.social.events", args{"user": user, "limit": limit, "before": before})
 }

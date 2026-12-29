@@ -575,6 +575,14 @@ func (a *app) load(r route) {
 		a.loadAlbum(r.ref)
 		a.loadAlbumCounts(r.ref)
 	case pageUser:
+		if r.connections != "" {
+			if d := a.users[r.ref]; d != nil && d.user != nil {
+				a.startConnections(r, d)
+			} else {
+				a.loadUser(r.ref)
+			}
+			return
+		}
 		if a.ownPage(r.ref) {
 			a.refreshLibrary(time.Now())
 			if a.myAlbumsErr != "" {

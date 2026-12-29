@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -79,6 +78,7 @@ type userData struct {
 	playlists []music.Playlist
 	loading   int // how many of the two are on their way
 	err       string
+	lists     map[music.ConnectionKind]*connectionList
 
 	artists       []music.Artist // at the account's source
 	podcasts      []music.Show
@@ -131,6 +131,9 @@ func (a *app) loadUser(ref music.Ref) {
 				return
 			}
 			d.user = u
+			if r := a.route; r.page == pageUser && r.ref == ref && r.connections != "" && a.users[ref] == d {
+				a.startConnections(r, d)
+			}
 		})
 	}()
 	go func() {
@@ -192,29 +195,32 @@ func publicPlaylists(lists []music.Playlist, uid string) []music.Playlist {
 
 func (a *app) userPage() {
 	r := a.route
-	by(func() int {
-		switch d := a.users[r.ref]; {
-		case d == nil:
-			return 0
-		case d.user != nil:
-			return 3
-		case d.loading > 0:
-			return 2
-		}
-		return 1
-	}, func(kind int) {
+	// Rebuild even if a new account's profile is ready in the same frame.
+	type profile struct {
+		d       *userData
+		user    *music.User
+		loading bool
+	}
+	by(func() profile {
 		d := a.users[r.ref]
-		switch kind {
-		case 1:
-			a.centered(func() string { return d.err }, func() { a.load(r) })
-		case 2:
+		if d == nil {
+			return profile{}
+		}
+		return profile{d, d.user, d.user == nil && d.loading > 0}
+	}, func(p profile) {
+		switch {
+		case p.d == nil:
+			return
+		case p.user != nil:
+			a.userProfile(r.ref, p.d)
+		case p.loading:
 			m := a.pageShimmer()
 			a.scrollPage(func() {
 				a.playlistHeaderSkeleton(m)
 				a.playlistCardsSkeleton(m, 1, 168, false)
 			})
-		case 3:
-			a.userProfile(r.ref, d)
+		default:
+			a.centered(func() string { return p.d.err }, func() { a.load(r) })
 		}
 	})
 }
@@ -225,6 +231,10 @@ func (a *app) userProfile(ref music.Ref, d *userData) {
 	u := d.user
 	own := a.ownPage(ref)
 	a.scrollPage(func() {
+		if kind := a.route.connections; kind != "" {
+			a.profileConnections(ref, d, kind)
+			return
+		}
 		ui.Row().Style(s.Gap(28), s.Align(s.End)).Children(func() {
 			ui.Box().Style(square(artistPhotoSize), s.Shrink(0), s.Radius(artistPhotoSize/2), s.Shadow(s.BoxShadow{Y: 18, Blur: 40, Spread: -10, Color: pal.cardShade})).Children(func() {
 				a.coverFill(func() string { return u.ImageURL }, 600, artistPhotoSize/2)
@@ -235,7 +245,7 @@ func (a *app) userProfile(ref music.Ref, d *userData) {
 				ui.Text("用户").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pal.accent))
 				ui.Text(now(func() string { return u.Name })).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6), s.MaxLines(2), s.LineHeight(1.2))
 				when(func() bool { return sourceExtensions(ref).Social != nil }, func() {
-					ui.Text(now(func() string { return fmt.Sprintf("%s 关注 · %s 粉丝", count(u.Follows), count(u.Followers)) })).Style(s.FontSize(13), s.TextColor(pal.muted))
+					a.profileCounts(ref, d)
 				})
 				when(func() bool {
 					return a.profile != nil && !own && ref.Source == accountSource() && accountExtensions().Messages != nil
@@ -281,16 +291,21 @@ func (a *app) userProfile(ref music.Ref, d *userData) {
 	})
 }
 
-func (a *app) userTile(ref music.Ref, name, image, signature string) {
-	row := ui.ButtonBase().Style(s.Padding(10, 12), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Hover(s.Background(pal.hover))).FocusRing(false).Label(name)
+func (a *app) userTile(ref music.Ref, u music.User) {
+	row := ui.ButtonBase().Style(s.Padding(10, 12), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Hover(s.Background(pal.hover))).FocusRing(false).Label(u.Name)
 	row.Children(func() {
-		a.cover(image, 120, 48, 24)
+		a.cover(u.ImageURL, 120, 48, 24)
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			ui.Text(name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
-			if signature != "" {
-				ui.Text(signature).Style(s.FontSize(12.5), s.TextColor(pal.muted), s.SingleLine(true))
+			ui.Text(u.Name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
+			if u.Signature != "" {
+				ui.Text(u.Signature).Style(s.FontSize(12.5), s.TextColor(pal.muted), s.SingleLine(true))
 			}
 		})
+		if u.Mutual && a.route.connections != "" && a.ownPage(a.route.ref) {
+			row.Description("互相关注")
+			ui.Text("互相关注").Style(s.Shrink(0), s.Padding(4, 8), s.Radius(8), s.FontSize(11.5), s.FontWeight(600),
+				s.TextColor(pal.accent), s.Background(pal.accent.Alpha(0.10)))
+		}
 	})
 	row.OnClick(func() { a.open(route{page: pageUser, ref: ref}) })
 }

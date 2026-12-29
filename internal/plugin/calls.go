@@ -110,6 +110,7 @@ func (p *Plugin) callContext(ctx context.Context, method string, params, out any
 	// flight with the next account's.
 	accountCall := strings.HasPrefix(method, "cloudy.messages.") || strings.HasPrefix(method, "cloudy.together.") ||
 		strings.HasPrefix(method, "cloudy.multiTogether.") ||
+		method == "cloudy.social.user" || method == "cloudy.social.connections" ||
 		method == "cloudy.cloud.upload"
 	changeAccount := method == "signIn" || method == "signOut"
 	importCookie := method == "cloudy.membership.importCookie"
