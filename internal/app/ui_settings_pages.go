@@ -671,15 +671,14 @@ func (k *settingsKit) rowOpening(o *rowOpens) ui.Element {
 	row := ui.Row()
 	if o != nil {
 		row.Role(ui.RoleDisclosure).Label(now(o.name)).Expanded(now(o.open)).FocusRing(false).OnClick(o.toggle)
-		o.row = row
-		k.lightRow(row)
+		o.row, o.hovered = row, k.lightRow(row)
 	}
 	return row
 }
 
 // lightRow gives whole-row buttons the same hover and press. Inset the
 // corners as far as the edges, keeping their centres on the card's.
-func (k *settingsKit) lightRow(row ui.Element) {
+func (k *settingsKit) lightRow(row ui.Element) func() bool {
 	over, down := hovering(row), pressing(row)
 	fade := motionHover
 	if k.a.motion == motionOff {
@@ -702,6 +701,7 @@ func (k *settingsKit) lightRow(row ui.Element) {
 			p.Fill(ui.Rect{X: b.X + inset, Y: b.Y + inset, W: b.W - 2*inset, H: b.H - 2*inset}, color, radius)
 		}
 	})
+	return over.Get
 }
 
 // managing names a row that opens the managing of what, by what a click

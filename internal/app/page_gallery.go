@@ -15,7 +15,7 @@ import (
 )
 
 // The pictures kept for the main window's background (#222): a gallery of
-// them, in a pane that grows out of 设置 → 外观 → 自定义背景, each shown as
+// them, expanded inline under 设置 → 外观 → 自定义背景, each shown as
 // the window would look over it, to choose one, add another or delete one.
 
 // pageImageItem is a picture kept for the background: the copy in the
@@ -30,7 +30,6 @@ type pageImageItem struct {
 // copies for its previews, by path.
 type pageGallery struct {
 	open     bool
-	shutAt   time.Time // when a press outside it closed it
 	deleting string
 	deleteAt time.Time
 	leave    *pageLeave      // the picture on its way out, or back in
@@ -56,10 +55,6 @@ type pageThumb struct {
 
 // pageThumbLong is how many pixels across a picture's preview keeps.
 const pageThumbLong = 480
-
-// pageShutFor is how soon after a press outside closed the gallery a
-// click on what opens it is the end of that press, not one to open it.
-const pageShutFor = 500 * time.Millisecond
 
 // pageDeleteFor is how long the second click that deletes a picture may
 // come after the first.
@@ -237,7 +232,8 @@ func (a *app) pageImageRows(k *settingsKit) {
 			a.redraw()
 		},
 	}
-	k.rowOf(settingRow{label: "自定义背景", desc: "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", opens: o}, func() {
+	r := settingRow{label: "自定义背景", desc: "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", opens: o}
+	k.rowOf(r, func() {
 		ui.Row().Key("page-gallery-value").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 			ui.Text(now(func() string {
 				switch {
@@ -248,7 +244,13 @@ func (a *app) pageImageRows(k *settingsKit) {
 				}
 				return set.PageImageLabel
 			})).Style(style.FontSize(13), style.TextColor(k.ink.muted), style.SingleLine(true), style.MaxWidth(180))
-			ui.Box().Key("page-gallery-chevron").Style(square(30), centered, style.Shrink(0)).Children(func() {
+			bg := inkTo(func() style.Color {
+				if o.hovered != nil && o.hovered() {
+					return k.ink.hover
+				}
+				return style.Transparent
+			}, motionHover)
+			ui.Box().Key("page-gallery-chevron").Style(square(30), style.Radius(999), centered, style.Shrink(0), style.Background(bg.Get)).Children(func() {
 				turn := easedOn(open, motionFast)
 				ui.Icon(iconDown).Style(square(15), style.TextColor(k.ink.muted), style.Rotate(func() float32 { return -90 * (1 - turn.Get()) }))
 			})
@@ -258,7 +260,9 @@ func (a *app) pageImageRows(k *settingsKit) {
 		return
 	}
 	a.watchPageGallery()
-	if !k.searching {
+	// Under its row, a search's too, but not where one finds only the rows
+	// after it.
+	if k.match(r.label, r.desc) {
 		a.pageGalleryDrawer(open, k.ink)
 	}
 	k.sub("图片显示程度", "越高图片越清楚，越低文字越好认", on, func() {
