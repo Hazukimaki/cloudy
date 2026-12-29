@@ -350,6 +350,25 @@ type Social interface {
 	Plays(ctx context.Context, limit int) ([]Play, error)
 }
 
+// SocialConnections is optional on Social. The cursor is empty for the
+// first page, and empty in the answer when there is no next page.
+type SocialConnections interface {
+	Connections(ctx context.Context, user string, kind ConnectionKind, limit int, cursor string) (*ConnectionPage, error)
+}
+
+type ConnectionKind string
+
+const (
+	UserFollowing ConnectionKind = "following"
+	UserFollowers ConnectionKind = "followers"
+)
+
+type ConnectionPage struct {
+	Users   []User `json:"users,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
+	Private bool   `json:"private,omitempty"` // no access, even to earlier pages
+}
+
 type EventPage struct {
 	Events []Event `json:"events,omitempty"`
 	Last   int64   `json:"last,omitempty"`

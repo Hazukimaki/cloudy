@@ -234,6 +234,11 @@ type User struct {
 	Signature string `json:"signature,omitempty"`
 	Followers int    `json:"followers,omitempty"`
 	Follows   int    `json:"follows,omitempty"`
+	// Social.User opts into lists the viewer can open. Older sources
+	// only supply the counts. Mutual is relative to the signed-in user.
+	CanListFollows   bool `json:"canListFollows,omitempty"`
+	CanListFollowers bool `json:"canListFollowers,omitempty"`
+	Mutual           bool `json:"mutual,omitempty"`
 }
 
 // SearchKind is what a search looks for.

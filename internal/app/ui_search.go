@@ -289,7 +289,7 @@ func (a *app) searchFound(r route, d *searchData) {
 		})
 	case music.SearchUsers:
 		ui.For(now(func() []music.User { return d.res.Users }), func(u music.User) string { return u.ID }, func(u music.User) {
-			a.userTile(ref(u.ID), u.Name, u.ImageURL, u.Signature)
+			a.userTile(ref(u.ID), u)
 		})
 	case music.SearchShows:
 		ui.For(now(func() []music.Show { return d.res.Shows }), func(p music.Show) string { return p.ID }, func(p music.Show) {
