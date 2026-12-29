@@ -14,15 +14,13 @@
 
 [下载](#下载) · [Fork 更改](#fork-更改) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [更新日志](CHANGELOG.md)
 
-<img src="docs/media/demo-nowplaying.webp" width="860" alt="正在播放页：丝绸背景随封面变色，歌词逐字点亮">
-
-<sub><a href="https://github.com/alkali210/cloudy/raw/fork/docs/media/demo.mp4">下载 24 秒演示视频</a>（无声，7.5 MB）</sub>
+<img src="docs/media/demo-nowplaying.webp" width="860" alt="正在播放页：歌词逐字点亮，切歌后整页换成新封面的颜色">
 
 </div>
 
 本仓库是基于 [nya-owo/cloudy](https://github.com/nya-owo/cloudy) 的自用 Fork，配套使用 [alkali210/cloudy-netease](https://github.com/alkali210/cloudy-netease) 网易云音乐插件。原项目 Cloudy 由 nya-owo 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库已归档，作者现在的项目是 [egoist/mygo-music](https://github.com/egoist/mygo-music)），用 Go 和 [MyGo](https://github.com/egoist/mygo) 编写。界面全部由应用自己绘制，不用 WebView，Windows 安装包约 19 MB。
 
-本项目与网易云音乐官方无关，音乐版权归各权利人所有。
+本项目与网易云音乐官方无关，音乐版权归各权利人所有。下面画面里的歌曲、歌手、歌单和桌面都是演示用的，并不存在。
 
 ## Fork 更改
 
@@ -48,11 +46,11 @@
 
 播放页背景会从当前封面取色，换一首歌就换一种气氛。
 
-<img src="docs/media/cover-colors.jpg" alt="六首歌的播放页，背景各自取自封面">
+<img src="docs/media/cover-colors.webp" alt="六首歌的播放页，背景各自取自封面">
 
 背景共有十种，静态、烟雾、丝绸和隐现跟着封面变色，其余默认用自己的配色，也可以打开「颜色跟随封面」。丝绸会被鼠标搅动，低音来时颜色微微起伏；波纹是夏日泳池，鼓点一响荡开一圈水纹；隐现是封面色的流光上浮着一层方格像素，鼓点来时流得更快，像素大小、流速和扭曲都可以自己调。
 
-<img src="docs/media/backdrops.jpg" alt="九种播放页背景">
+<img src="docs/media/backdrops.webp" alt="十种播放页背景：丝绸、烟雾、隐现、静态、极光、深海、星空、波纹、光斑、月夜">
 
 ### 首页是一本可以翻页的台历
 
@@ -62,9 +60,9 @@
 
 ### 液态玻璃
 
-播放栏、菜单、弹窗和设置都可以用玻璃材质，透明度和折射强度可调，也能按位置分别选液态玻璃或毛玻璃。
+播放栏、菜单、弹窗和设置都可以用玻璃材质，封面从下面滑过时会跟着折射、透出颜色。透明度和折射强度可调，也能按位置分别选液态玻璃或毛玻璃。
 
-<img src="docs/media/demo-glass.webp" alt="列表从玻璃播放栏下滚过">
+<img src="docs/media/demo-glass.webp" alt="首页滚动时，封面从液态玻璃播放栏下面滑过">
 
 ### 「律动」视图
 
@@ -77,7 +75,13 @@
 - **心象**：一行歌词散成一团字，唱到的字放大、发光，唱过的向外漂开
 - **换景**：按段落换布景，目前有「复古纸感」一套：横线纸、线场、剪报拼贴
 
-<img src="docs/media/demo-flow.webp" alt="律动歌词">
+<img src="docs/media/demo-flow.webp" alt="六种律动歌词依次播放：流光、云阶、倾诉、尺素、心象、换景">
+
+### 去忙别的，歌词留在桌面上
+
+桌面歌词可以横排或竖排，迷你窗口是一张置顶的小封面，歌词直接显示在上面。在 Windows 上，歌词还能放进任务栏的空位里。
+
+<img src="docs/media/desktop.jpg" alt="桌面上的迷你窗口、竖排桌面歌词和任务栏歌词">
 
 ### 听得见，也看得见
 
@@ -90,6 +94,20 @@
 播放页、歌词、外观这些页，上方有一张可以直接操作的主画面，改了马上看到效果。下面每一行只有名称和一个控件，说明在鼠标停在名称上时才出现，左上角可以搜索。
 
 <img src="docs/media/settings.jpg" alt="播放页设置：选择背景">
+
+### 1.5.10 预览版：五款玻璃，新滑杆
+
+这一节的内容还在预览版里，稳定版 1.5.5 没有。想先用上，在「设置 › 关于 › 更新」把发布渠道换成预览版，再检查更新；也可以到 [Releases](https://github.com/nya-owo/cloudy/releases) 下载标着 Pre-release 的版本。
+
+液态玻璃从一款变成五款：原来的那款叫「经典」，新增「透明」「薄玻璃」「普通」「面板」，播放栏、菜单和对话框一起换。更新后会自动换成最通透的「透明」，想用回原来的就选「经典」。
+
+<img src="docs/media/glass-looks.webp" alt="同一条播放栏的五款液态玻璃，从上到下：经典、透明、薄玻璃、普通、面板">
+
+设置、音效、音量和桌面歌词里的滑杆换成了一排刻度（均衡器除外）。设置和音效里的滑杆，拖到默认值附近会自己吸住，双击就回到默认值。
+
+四款新玻璃都能用它调模糊、折射、底色、鲜艳度、高光和播放栏两侧底色，边拖边看效果。每款各记各的，也能一键恢复默认。
+
+<img src="docs/media/demo-tune.webp" alt="在设置里拖动刻度滑杆，玻璃的模糊、折射、鲜艳度和底色跟着变，双击回到默认值">
 
 ## 功能
 
