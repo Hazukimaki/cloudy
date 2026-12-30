@@ -41,14 +41,17 @@ type orpheusTarget struct {
 }
 
 type orpheusJSONPayload struct {
-	Type    string          `json:"type"`
-	ID      json.RawMessage `json:"id"`
-	SongID  json.RawMessage `json:"songId"`
-	Cmd     string          `json:"cmd"`
-	Action  string          `json:"action"`
-	URL     string          `json:"url"`
-	Href    string          `json:"href"`
-	Keyword string          `json:"keyword"`
+	Type            string          `json:"type"`
+	ID              json.RawMessage `json:"id"`
+	SongID          json.RawMessage `json:"songId"`
+	Cmd             string          `json:"cmd"`
+	Action          string          `json:"action"`
+	URL             string          `json:"url"`
+	Href            string          `json:"href"`
+	Keyword         string          `json:"keyword"`
+	RoomID          json.RawMessage `json:"roomId"`
+	InviterID       json.RawMessage `json:"inviterId"`
+	AutoRecreatable json.RawMessage `json:"autoRecreatable"`
 }
 
 // orpheusHandled reports whether Cloudy is currently registered as the user's
@@ -165,6 +168,15 @@ func parseOrpheusLink(raw string) (orpheusTarget, bool) {
 		return orpheusTarget{kind: orpheusUnsupported, rawURL: inner}, true
 	}
 
+	if len(segs) == 3 && segs[0] == "nm" {
+		switch {
+		case segs[1] == "multilistentogether" && segs[2] == "joinroom":
+			return orpheusRoomInvite(q.Get("roomId"), q.Get("inviterId"), true), true
+		case segs[1] == "play" && segs[2] == "listentogether":
+			return orpheusRoomInvite(q.Get("roomId"), q.Get("inviterId"), false), true
+		}
+	}
+
 	// Strip optional leading "nm" namespace (orpheus://nm/song?id=...).
 	if segs[0] == "nm" {
 		segs = segs[1:]
@@ -244,6 +256,11 @@ func parseOrpheusBase64JSON(payload, raw string) (orpheusTarget, bool) {
 		return orpheusTarget{}, false
 	}
 	cmd := strings.ToLower(strings.TrimSpace(firstNonEmpty(p.Cmd, p.Action)))
+	// Both desktop share pages send listentogether instead of the original
+	// URL. Only the two-person page sets autoRecreatable to 1.
+	if cmd == "listentogether" && len(p.RoomID) != 0 {
+		return orpheusRoomInvite(jsonIDString(p.RoomID), jsonIDString(p.InviterID), jsonIDString(p.AutoRecreatable) != "1"), true
+	}
 	id := cleanOrpheusID(firstNonEmpty(jsonIDString(p.ID), jsonIDString(p.SongID)))
 	if kind, ok := mapOrpheusType(p.Type); ok && id != "" {
 		return orpheusTarget{kind: kind, id: id, cmd: cmd, rawURL: raw}, true
@@ -257,6 +274,23 @@ func parseOrpheusBase64JSON(payload, raw string) (orpheusTarget, bool) {
 		}
 	}
 	return orpheusTarget{kind: orpheusUnsupported, rawURL: raw}, true
+}
+
+// The multishare page renames inviterUid to inviterId when launching the
+// client. Restore the share URL expected by the source and confirmation UI.
+func orpheusRoomInvite(room, inviter string, multi bool) orpheusTarget {
+	if !togetherRoomID.MatchString(room) || (inviter != "" || !multi) && !togetherInviterID.MatchString(inviter) {
+		return orpheusTarget{kind: orpheusUnsupported}
+	}
+	path, key := "share", "inviterId"
+	if multi {
+		path, key = "multishare", "inviterUid"
+	}
+	q := url.Values{"roomId": {room}}
+	if inviter != "" {
+		q.Set(key, inviter)
+	}
+	return orpheusTarget{kind: orpheusTogether, rawURL: "https://st.music.163.com/listen-together/" + path + "/?" + q.Encode()}
 }
 
 func parseEmbeddedNetEaseURL(raw, cmd string) (orpheusTarget, bool) {

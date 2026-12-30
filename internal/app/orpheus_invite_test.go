@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -75,6 +76,50 @@ func TestOrpheusInviteConfirmation(t *testing.T) {
 	drainNextMain(t, ran)
 	if source.link != orpheusInviteURL {
 		t.Fatalf("confirmed %q, want %q", source.link, orpheusInviteURL)
+	}
+}
+
+// NetEase's multishare button sends room fields, not an embedded web URL.
+func TestOrpheusMultiShareLaunch(t *testing.T) {
+	const want = "https://st.music.163.com/listen-together/multishare/?inviterUid=123&roomId=Room_A-9"
+	desktop := "orpheus://" + base64.StdEncoding.EncodeToString([]byte(`{"cmd":"listentogether","refer":"inbox_invite","roomId":"Room_A-9","inviterId":"123"}`))
+	for _, raw := range []string{
+		desktop,
+		"orpheus://nm/multiListenTogether/joinRoom?roomId=Room_A-9&inviterId=123&listenTogetherRefer=third_party_invite",
+	} {
+		a := inviteTestApp(new(inviteSource))
+		a.pluginsBooted = true
+		a.together.ms = together.NewMulti(nil, "1", time.Now)
+		a.openExternalLink(raw)
+		if !a.together.open || a.together.external != want || a.together.busy != "" {
+			t.Fatalf("expected confirmation for %q, got %q (toast %q)", want, a.together.external, a.toast)
+		}
+	}
+}
+
+// The same desktop command also opens two-person rooms; never route those
+// to the multi-room API or let a malformed room add other query parameters.
+func TestOrpheusRoomInviteKinds(t *testing.T) {
+	desktop := func(payload string) string {
+		return "orpheus://" + base64.StdEncoding.EncodeToString([]byte(payload))
+	}
+	for _, raw := range []string{
+		desktop(`{"cmd":"listentogether","refer":"inbox_invite","roomId":"r1","inviterId":123,"autoRecreatable":1,"isFromH5":1}`),
+		"orpheus://nm/play/listenTogether?roomId=r1&inviterId=123",
+	} {
+		got, ok := parseOrpheusLink(raw)
+		if !ok || got.kind != orpheusTogether || got.rawURL != "https://st.music.163.com/listen-together/share/?inviterId=123&roomId=r1" {
+			t.Fatalf("two-person invite: %+v", got)
+		}
+	}
+	for _, raw := range []string{
+		desktop(`{"cmd":"listentogether","roomId":"r1&isFLT=true","inviterId":123}`),
+		"orpheus://nm/multiListenTogether/joinRoom?inviterId=123",
+		"orpheus://nm/multiListenTogether/joinRoom?roomId=r1&inviterId=bad",
+	} {
+		if got, _ := parseOrpheusLink(raw); got.kind != orpheusUnsupported {
+			t.Fatalf("invalid invite accepted: %+v", got)
+		}
 	}
 }
 
