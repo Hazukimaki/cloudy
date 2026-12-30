@@ -33,8 +33,7 @@ func deckName(pg deckPage) string {
 	return [...]string{"每日推荐", "风格推荐", "私人 FM", "私人雷达", "听歌周报"}[pg]
 }
 
-// deckShort is a page's name on its bookmark, two characters, one over
-// the other.
+// deckShort is a page's short horizontal label on its bookmark.
 func deckShort(pg deckPage) string {
 	return [...]string{"日推", "风格", "FM", "雷达", "周报"}[pg]
 }
@@ -435,8 +434,8 @@ func (a *app) deckTabs(pages []deckPage) {
 	tall := min(deckTabH, (dailyHeight-2*deckTabTop-deckEditH)/float32(max(len(pages), 1))-deckTabGap)
 	// The strip of a bookmark standing out as far as out, colored by look.
 	face := func(out *ui.Animated, look ...s.Attr) ui.Element {
-		return ui.Column().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(func() float32 { return 4 - out.Get() }), s.Width(deckTabW+dailyRadius-4),
-			s.Radius(8), s.Padding(0, 0, 0, dailyRadius), s.Align(s.Center), s.Justify(s.Center)).Style(look...)
+		return ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(func() float32 { return 4 - out.Get() }), s.Width(deckTabW+dailyRadius-4),
+			s.Radius(8), s.Padding(0, 8, 0, dailyRadius+8), s.Align(s.Center), s.Justify(s.Center)).Style(look...)
 	}
 	size := s.Width(deckTabW + dailyRadius)
 	ui.Column().Style(s.Position(s.Absolute), s.Top(deckTabTop), s.Right(0), size, s.Gap(deckTabGap), s.ZIndex(1)).Children(func() {
@@ -462,19 +461,7 @@ func (a *app) deckTabs(pages []deckPage) {
 						return []s.BoxShadow{{Y: 4, Blur: 10, Spread: -4, Color: s.RGBA(0, 0, 0, 0.3*k())}}
 					}),
 					s.TextColor(now(func() s.Color { return a.pal.muted.Mix(white, k()) }))).Children(func() {
-					// Characters one over the other; Latin letters stay side by side.
-					if short := deckShort(pg); short == "FM" {
-						ui.Text(short).Style(s.FontSize(10), s.FontWeight(800), s.SingleLine(true))
-					} else {
-						// A half of the bookmark each, the character centered in
-						// it: the line a font's metrics ask for is taller than a
-						// half of the shortest bookmark, and would run out of it.
-						for _, ch := range short {
-							ui.Box().Style(s.Height((tall-2)/2), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Text(string(ch)).Style(s.FontSize(10.5), s.FontWeight(700), s.LineHeight(1))
-							})
-						}
-					}
+					ui.Text(deckShort(pg)).Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true))
 				})
 			})
 		}
@@ -492,7 +479,12 @@ func (a *app) deckTabs(pages []deckPage) {
 		})
 		edit.Children(func() {
 			face(out, s.Background(now(func() s.Color { return a.pal.faint.Alpha(0.6 + 0.4*b2f(open())) }))).Children(func() {
-				ui.Icon(iconSettings).Style(square(12), s.TextColor(pal.text))
+				ui.Icon(iconSettings).Style(square(14), s.TextColor(now(func() s.Color {
+					if open() {
+						return a.pal.text
+					}
+					return a.pal.muted
+				})))
 			})
 		})
 		a.deckEditPane(edit)
