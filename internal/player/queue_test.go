@@ -146,3 +146,70 @@ func TestQueueGenerationAdvancesOnReplaceClearAndShare(t *testing.T) {
 		t.Fatalf("Clear did not advance QueueGeneration: %d -> %d", g2, g3)
 	}
 }
+
+// Appending tracks in shuffle mode preserves songs explicitly scheduled with
+// PlayNext right after the current track while shuffling newly arrived songs
+// into the rest of the upcoming order.
+func TestAppendQueueShuffleKeepsPinnedPlayNext(t *testing.T) {
+	p := queued(0, 1, 2, 3, 4)
+	p.shuffle = true
+	p.PlayNext([]music.Track{
+		{Source: "netease", ID: "90"},
+		{Source: "netease", ID: "91"},
+	})
+	var more []music.Track
+	for i := 100; i < 160; i++ {
+		more = append(more, music.Track{Source: "netease", ID: strconv.Itoa(i)})
+	}
+	p.AppendQueue(more)
+	got := playOrder(p)
+	if len(got) != 66 {
+		t.Fatalf("queue len = %d, want 66", len(got))
+	}
+	if got[p.at+1] != 90 || got[p.at+2] != 91 {
+		t.Fatalf("PlayNext tracks were shuffled away: next two = %v, want [90 91]", got[p.at+1:p.at+3])
+	}
+}
+
+// Repairing a gap before the current song preserves its occurrence and playback.
+func TestFillQueueGaps(t *testing.T) {
+	p := queued(3, 1, 2, 5, 5)
+	old := slices.Clone(p.Queue())
+	full := queued(0, 1, 2, 3, 4, 5, 5).Queue()
+	current, choice := p.Current(), p.Choice()
+	if !p.FillQueueGaps(old, full) || p.at != 5 || p.Current() != current || p.Choice() != choice {
+		t.Fatalf("current song changed or moved to the wrong occurrence at %d", p.at)
+	}
+	if got := playOrder(p); !slices.Equal(got, []int64{1, 2, 3, 4, 5, 5}) || p.FillQueueGaps(old, full) {
+		t.Fatalf("expected a single repair in playlist order, got %v", got)
+	}
+}
+
+// A retry must not undo an edit to the listener's queue.
+func TestFillQueueGapsAfterRemoval(t *testing.T) {
+	p := queued(0, 1, 4, 5)
+	old := slices.Clone(p.Queue())
+	p.RemoveAt(1)
+	if p.FillQueueGaps(old, queued(0, 1, 2, 3, 4, 5).Queue()) || !slices.Equal(playOrder(p), []int64{1, 5}) {
+		t.Fatalf("restored a removed track: %v", playOrder(p))
+	}
+}
+
+// A retry in shuffle mode keeps the history and the song chosen to play next.
+func TestFillQueueGapsShuffle(t *testing.T) {
+	p := queued(1, 1, 2, 4, 5)
+	p.shuffle = true
+	old := slices.Clone(p.Queue())
+	p.PlayNext([]music.Track{old[3]})
+	if !p.FillQueueGaps(old, queued(0, 1, 2, 3, 4, 5).Queue()) {
+		t.Fatal("did not repair shuffled queue")
+	}
+	got := playOrder(p)
+	if len(got) != 5 || !slices.Equal(got[:3], []int64{1, 2, 5}) {
+		t.Fatalf("lost history or play next: %v", got)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []int64{1, 2, 3, 4, 5}) {
+		t.Fatalf("repaired queue contains %v", got)
+	}
+}
