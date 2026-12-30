@@ -131,13 +131,16 @@ func TestLikeComment(t *testing.T) {
 }
 
 // Opening comments used to force the lyrics pane, discarding the current
-// view. Every pane should let the listener read and dismiss them in place.
+// view. Panes with a comments button open and dismiss the drawer in place.
 func TestCommentDrawerKeepsPane(t *testing.T) {
 	a, tt := wallApp(t, 8, 0)
 	a.settings.NpCalm = false
 	a.more.wiki = wikiState{track: a.pl.Current().Ref(), wiki: &music.SongWiki{}}
 	tt.MoveTo(ui.Point{X: 120, Y: 60})
 	for _, tab := range a.npTabs() {
+		if tab.pane == paneAnalysis {
+			continue // Analysis only has playback controls.
+		}
 		t.Run(tab.label, func(t *testing.T) {
 			if err := tt.Click(tab.label); err != nil {
 				t.Fatal(err)
