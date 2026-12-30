@@ -74,8 +74,7 @@ func (a *app) homeHeading(ready bool) {
 	})
 }
 
-// deckCardsEditButton opens the same drag-and-drop content editor popover as
-// the calendar's gear tab, positioned below the greeting header.
+// deckCardsEditButton opens the card editor below the greeting header.
 func (a *app) deckCardsEditButton() {
 	d := &a.deck
 	btn := ui.ButtonBase().FocusRing(false).Label("编辑首页卡片").Tooltip("编辑首页卡片内容与顺序").Style(
@@ -495,7 +494,7 @@ func (a *app) richDailyVisual(active, compact func() bool) {
 					spin.to = turn()
 					if a.motion != motionFull {
 						spin.speed = 0
-					} else if spin.step(p.Now(), spin.to) {
+					} else if spin.step(p.Now(), spin.to) && inSight(p, r) {
 						p.AnimationFrame()
 					}
 					drawRecord(p, r, labelBmp(), float32(spin.angle))

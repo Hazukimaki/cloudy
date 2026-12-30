@@ -101,6 +101,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - 改了以后，下一个请求就生效。
 - 设置只有用户能写，所以插件没法给自己扩大权限。安装时，域名的位置会显示「你在“服务器地址”里填写的地址」。
 - 能用这个就不要申请 `*`。
+- 歌曲地址（`stream`）带的请求头，包括 `requestHeaders` 里的，只发给这个地址的域名和它的子域名。服务器再跳转到别的域名时（比如歌曲放在对象存储上），只带 `User-Agent` 和 `Referer`。跳转后的地址也要令牌的，请在插件里直接返回最终地址。
 
 ### 登录
 
@@ -275,6 +276,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 | `radio` | `fm` | `mode` | `Track[]` |
 | | `trash` | `id` | |
 | | `heartMode` | `song`、`start`、`playlist` | `Track[]` |
+| | `style` | `style`、`language`、`limit` | `Track[]` |
 | `library` | `userPlaylists` | `user` | `{ made: Playlist[], saved: Playlist[] }` |
 | | `summary` | `id` | 不带歌曲的 `Playlist` |
 | | `moveTracks` | `playlist`、`ids`、`before`（"" 表示移到最后） | `string[]`，新的顺序 |
@@ -349,6 +351,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 - `social.user` 用 `canListFollows` 和 `canListFollowers` 分别说明当前听众能否打开关注和粉丝列表。省略时只显示人数。`social.connections` 的 `kind` 为 `following` 或 `followers`，`cursor` 是由音源解释的字符串。请求时空串代表第一页，返回时空串代表末页。任何一页无权查看时都应返回 `private: true` 和空列表。仅在听众自己的列表里给互相关注的人标上 `mutual: true`。
 - 代表服务号的 `User` 要设 `system: true`，尤其是在 `messages.conversations` 里。Cloudy 推荐「一起听」邀请对象时会跳过它们。不写就是 false。
 - `radio.fm` 的 `mode` 可以是 `DEFAULT`（平常的推荐）、`FAMILIAR` 或 `EXPLORE`；空字符串也是平常的推荐。
+- `radio.style` 返回风格漫游要放的几首歌（`limit` 首），每次给不同的。`style` 是 `sad` `relax` `happy` `lyrical` `healing` `love` `uplifting` `classic` `sport` `sleep` `focus` `rainy` `gaming` `travel` `shower` `cafe` `dance` `screen` `rnb` `rap` `electronic` `rock` `folk` `guofeng` `light` `classical` `jazz` `blues` `dj` `anime` `latin` `funk` `country` `musical` `original` 之一；`language` 是 `chinese` `western` `cantonese` `japanese` `kpop` `french` `world` 之一。两个可以有一个为空。只返回确实符合的歌，没有就返回空列表。音源分辨不了的风格抛 `unsupported`，Cloudy 会改用搜到的歌单；没有这个函数的音源也一样。
 - `messages.send` 的 `message.kind` 是 `text` 或 `sticker`。文字消息带 `text`。历史记录里用 `echoText` 返回原始纯文本，用来和本地刚发出的消息对上；卡片、表情和兜底文字不要带它。表情条目可以设 `classic`，表示方形的经典表情。表情消息带 `sticker`，包括来源 ID 和分组。收到的表情消息带 `sticker`，兜底的 `text` 用 `"[表情]"`。收到的消息还可以带歌曲、专辑或歌单卡片。历史记录的游标为 0 表示从最新的消息开始。用 `authoritative` 和 `exhausted` 区分「这一段已经完整」和「还有下一页」。
 - 一起听的进度、心跳间隔和服务器时间戳都是毫秒。房间统计按歌曲数和秒数算。`link` 或 `heartbeat` 里 `song` 为空表示当前没有歌。`parse` 和 `check` 只用来预览，`accept` 才是加入房间。列表的 `mode` 是 `ORDER_LOOP`、`SINGLE_LOOP` 或 `RANDOM`；指令和上报的 `type` 是 `GOTO`、`NEXT`、`PLAY`、`PAUSE` 或 `PROGRESS`。指令的 `serverSeq` 是房间收到它的时间（房间的毫秒），房间开始时的那条指令是 0。
 - 多人一起听（`multiTogether`）的播放进度（`playedMs`、`durationMs`、`startTime`）、点歌冷却（`nextAddMs`）和心跳间隔（`nextMs`）都是毫秒，`onlineSeconds` 是秒。每条 `MultiRoomSong` 带 `song` 和 `bizId`，用户点歌可带 `rcmdUid`/`rcmdName`，系统推荐设 `system: true`；不在 `users` 里的点歌人放在 `MultiRoom.requesters`。`multiTogether.operate` 支持 `ADD`、`TOP`、`LIKE`、`SWITCH`、`REDHEART` 和 `REMOVE`：其中 `REDHEART` 在听众刚把当前房间正在播放的歌加入个人喜欢后上报房间动态（不同于房间投票的 `LIKE`，它跟在已确认的个人收藏之后且不会更改收藏状态，必须同时提供 `song` 和当前条目非空的 `bizId`，响应不必返回播放状态）；`REMOVE` 用于撤回本人点播的待播曲目，必须同时提供 `song` 和非空的 `bizId`（同一首歌可能被多次点歌），若服务端确认移除但未返回最新队列，Cloudy 会立刻刷新一次。可选的 `multiTogether.msgHistory` 返回 `{ messages, more, cursor }`，只包含本房间内对 `viewer` 可见的记录；每条消息带 `uid`（字符串）、`time`（Unix 毫秒）、`type`（0 文字、1 互动、2 推歌、3 通知）和 `text`（纯文本），服务端提供发言人信息时可附带可选的 `name` 和 `imageUrl`，按从旧到新排列并按 `(uid, time)` 去重，`more` 为 true 时用 `cursor` 拉取更早一页。双人 `together.parse` 遇到多人房间链接抛 `multiRoom`；`multiTogether.parse` 遇到跟听房间链接抛 `followRoom`（或返回 `follow: true`）。
@@ -359,6 +362,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 
 - **ID 一律是字符串**，是音源自己的 ID，离开这个音源没有意义。一首歌靠「音源 + ID」（`Ref`）区分：两个音源可能都有一首 ID 为 186016 的歌。不要用 JavaScript 数字表示 ID：网易云的 ID 会超过 2^53。
 - **插件返回的歌属于这个插件。** 不管插件怎么写，Cloudy 都会把它返回的每首歌的 `source` 改成这个插件，并去掉文件路径：插件不能冒充别的音源，也不能让 Cloudy 打开本地文件。
+- **地址只能是网址**，`https://` 或 `http://` 开头。插件返回的内容和设置项的 `link` 里，其他地址都会被 Cloudy 去掉。
 - **图片**在 URL 里用 `{size}` 标出尺寸的位置（如 `?param={size}y{size}`），Cloudy 会按显示的地方填进去。
 - **`extra`** 是歌曲或歌单上插件自己的 JSON，Cloudy 原样保存、原样还给插件。只有插件自己需要的东西（价格、版权、标记）放这里，不要另起字段。`stream`、`lyrics`、`like`、`played` 和 `download.stream` 会收到这首歌的 `extra`；`addToPlaylist` 和 `removeFromPlaylist` 收到的是 `extras`，按歌曲 ID 对应每首歌的 `extra`。它只是省去再查一次：歌曲可能没有 `extra`（从链接打开的，或者插件开始提供之前保存的），也可能是旧的，所以只有 `id` 时也要能完成调用。
 - **能播放不等于能保存。** Cloudy 只下载有 `download` 扩展的插件的歌，下载地址用 `download.stream` 的返回。没有这个扩展，插件的歌只能播放，不能下载。

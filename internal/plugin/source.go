@@ -48,6 +48,20 @@ func (p *Plugin) Info() music.Info {
 }
 func (p *Plugin) Ext() *music.Ext { return &p.ext }
 
+// webAddress is address if it is one of the web, and "" if it is anything
+// else: what a plugin gives is never a file of this machine or of another on
+// its network, which showing it, or opening it, would reach for.
+func webAddress(address string) string {
+	if strings.HasPrefix(address, "//") {
+		return "https:" + address
+	}
+	scheme, rest, _ := strings.Cut(address, "://")
+	if rest != "" && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http")) {
+		return address
+	}
+	return ""
+}
+
 // Albums may themselves contain tracks. Walk typed answers so plugin-owned
 // JSON in Extra stays opaque, even if it has fields named source or track.
 func stamp(id string, v reflect.Value) {
@@ -57,6 +71,9 @@ func stamp(id string, v reflect.Value) {
 			stamp(id, v.Elem())
 		}
 	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[music.Stream]() {
+			return // its address only goes to what fetches songs
+		}
 		if v.Type() == reflect.TypeFor[music.Track]() {
 			t := v.Addr().Interface().(*music.Track)
 			t.Source = id
@@ -66,9 +83,30 @@ func stamp(id string, v reflect.Value) {
 			}
 		}
 		for i := 0; i < v.NumField(); i++ {
-			stamp(id, v.Field(i))
+			// The addresses of an answer are of pages and pictures, and
+			// all named so.
+			f, name := v.Field(i), v.Type().Field(i).Name
+			switch {
+			case f.Kind() == reflect.String && strings.HasSuffix(name, "URL"):
+				f.SetString(webAddress(f.String()))
+			case name == "Pictures" && f.Type() == reflect.TypeFor[[]string]():
+				for j := range f.Len() {
+					f.Index(j).SetString(webAddress(f.Index(j).String()))
+				}
+			default:
+				stamp(id, f)
+			}
 		}
 	case reflect.Slice:
+		// Keep the fast path inside the walk so it cannot skip URLs on
+		// the enclosing playlist, album or artist page.
+		if v.Type() == reflect.TypeFor[[]music.Track]() {
+			tracks := v.Interface().([]music.Track)
+			for i := range tracks {
+				stampTrack(id, &tracks[i])
+			}
+			return
+		}
 		if v.Type().Elem().Kind() == reflect.Struct {
 			for i := 0; i < v.Len(); i++ {
 				stamp(id, v.Index(i))
@@ -77,7 +115,14 @@ func stamp(id string, v reflect.Value) {
 	}
 }
 
+// stampTrack does the same work as stamp without reflecting over every
+// field of every song in a long playlist.
 func stampTrack(id string, t *music.Track) {
+	t.URL = webAddress(t.URL)
+	t.Album.URL = webAddress(t.Album.URL)
+	t.Album.ImageURL = webAddress(t.Album.ImageURL)
+	stampArtists(t.Artists)
+	stampArtists(t.Album.Artists)
 	t.Source = id
 	t.LocalPath = ""
 	if t.CoverOf != nil {
@@ -88,44 +133,11 @@ func stampTrack(id string, t *music.Track) {
 	}
 }
 
-func stampTracks(id string, tracks []music.Track) {
-	for i := range tracks {
-		stampTrack(id, &tracks[i])
+func stampArtists(artists []music.Artist) {
+	for i := range artists {
+		artists[i].ImageURL = webAddress(artists[i].ImageURL)
+		artists[i].WideURL = webAddress(artists[i].WideURL)
 	}
-}
-
-// stampValue avoids reflection on the hot track-list return types.
-func stampValue(id string, v any) bool {
-	switch x := v.(type) {
-	case **music.Playlist:
-		if *x != nil {
-			stampTracks(id, (*x).Tracks)
-		}
-		return true
-	case *[]music.Track:
-		stampTracks(id, *x)
-		return true
-	case **music.Page:
-		if *x != nil {
-			stampTracks(id, (*x).Tracks)
-		}
-		return true
-	case **music.AlbumPage:
-		if *x != nil {
-			stampTracks(id, (*x).Album.Tracks)
-			stampTracks(id, (*x).Tracks)
-		}
-		return true
-	case **music.ArtistPage:
-		if *x != nil {
-			stampTracks(id, (*x).Tracks)
-			for i := range (*x).Albums {
-				stampTracks(id, (*x).Albums[i].Tracks)
-			}
-		}
-		return true
-	}
-	return false
 }
 
 func result[T any](ctx context.Context, p *Plugin, method string, a args) (T, error) {
@@ -135,9 +147,7 @@ func result[T any](ctx context.Context, p *Plugin, method string, a args) (T, er
 		var zero T
 		return zero, err
 	}
-	if !stampValue(p.manifest.ID, &out) {
-		stamp(p.manifest.ID, reflect.ValueOf(&out))
-	}
+	stamp(p.manifest.ID, reflect.ValueOf(&out))
 	return out, nil
 }
 
@@ -398,6 +408,10 @@ func (s radio) Trash(ctx context.Context, id string) error {
 
 func (s radio) HeartMode(ctx context.Context, song, start, playlist string) ([]music.Track, error) {
 	return result[[]music.Track](ctx, s.Plugin, "cloudy.radio.heartMode", args{"song": song, "start": start, "playlist": playlist})
+}
+
+func (s radio) Style(ctx context.Context, style, language string, limit int) ([]music.Track, error) {
+	return result[[]music.Track](ctx, s.Plugin, "cloudy.radio.style", args{"style": style, "language": language, "limit": limit})
 }
 
 type library struct{ *Plugin }

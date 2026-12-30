@@ -364,11 +364,7 @@ func (p *Player) ended() {
 	}
 	if p.repeat == RepeatOne {
 		// Each time round is a listen of its own, told as it ends.
-		p.heardGen = 0
-		p.out.Seek(0)
-		p.out.Play()
-		p.fade.fade(1, fadeIn, nil)
-		p.sync()
+		p.playRound()
 		return
 	}
 	if p.at+1 >= len(p.order) && p.feed != nil {
@@ -380,7 +376,20 @@ func (p *Player) ended() {
 		p.sync()
 		return
 	}
-	p.Next()
+	// Paused as its last moment sounded out, the next waits for play too.
+	p.loadSkipping(p.nextPosition(), 0, p.playing, 0, 1)
+}
+
+// playRound begins the song that ended over, or has it ready to, paused as
+// its last moment sounded out.
+func (p *Player) playRound() {
+	p.heardGen = 0
+	p.out.Seek(0)
+	if p.playing {
+		p.out.Play()
+		p.fade.fade(1, fadeIn, nil)
+	}
+	p.sync()
 }
 
 // PlayQueue replaces the queue with tracks and plays the one at start.
@@ -541,8 +550,7 @@ func (p *Player) refill() {
 		switch {
 		case !p.awaiting:
 		case p.at+1 < len(p.order):
-			p.awaiting = false
-			p.load(p.at + 1)
+			p.loadSkipping(p.at+1, 0, p.playing, 0, 1)
 		default:
 			// The radio has nothing more: it stops at its end.
 			p.awaiting, p.playing = false, false
@@ -742,6 +750,7 @@ func (p *Player) Next() {
 	at := p.nextPosition()
 	if at < 0 {
 		p.stop()
+		p.playing = true
 		p.awaitFeed()
 		return
 	}
@@ -779,6 +788,12 @@ var yieldOutput = audio.Yield
 
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
+	if p.awaiting {
+		// The song played is over: this is of the one the radio gives next.
+		p.playing = !p.playing
+		p.sync()
+		return
+	}
 	if p.out == nil {
 		switch {
 		case p.loading:
@@ -799,14 +814,17 @@ func (p *Player) TogglePlay() {
 		p.cutTail()
 		p.fade.fade(0, fadeOut, func() {
 			p.post(func() {
-				if p.out == out && !p.playing {
-					out.Pause()
-					// Paused by the listener, a device had to itself
-					// (独占模式) goes back to the system at once, for other
-					// apps to play through (#300).
-					yieldOutput()
-					p.sync()
+				if p.playing {
+					return
 				}
+				if p.out == out {
+					out.Pause()
+				}
+				// Paused by the listener, a device had to itself
+				// (独占模式) goes back to the system at once, for other
+				// apps to play through (#300).
+				yieldOutput()
+				p.sync()
 			})
 		})
 		p.sync()
@@ -863,6 +881,13 @@ func (p *Player) Seek(t time.Duration) {
 	// the jump, and this one takes its place, playing on from there.
 	if !out.Playing() && !p.seeking {
 		out.Seek(p.heard(t))
+		if p.playing {
+			// It had just ended, or waited for the radio's next: moved back,
+			// it plays on.
+			p.awaiting = false
+			out.Play()
+			p.fade.fade(1, fadeIn, nil)
+		}
 		p.sync()
 		return
 	}
@@ -1295,7 +1320,9 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 		}
 		// Only an unavailable song is skipped. A failed connection or
 		// cache must not send the listener through the whole queue.
-		if unplayable(err) && skipped+1 < len(p.order) {
+		// Nor does a song without an address while paused, as the one left at
+		// the last quit is when it is restored: played, it is asked for again.
+		if unplayable(err) && skipped+1 < len(p.order) && (p.playing || !errors.Is(err, music.ErrNoStream)) {
 			next := (p.at + direction + len(p.order)) % len(p.order)
 			if direction > 0 && next == 0 && p.feed != nil {
 				p.awaitFeed()
@@ -1358,12 +1385,9 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 	}
 	p.fade.attach(p.out, level)
 	p.applyGain()
-	p.out.OnEnd(func() {
-		p.post(func() {
-			if gen == p.gen {
-				p.finish(checked)
-			}
-		})
+	out := p.out
+	out.OnEnd(func() {
+		p.post(func() { p.outEnded(gen, out, checked) })
 	})
 	var start time.Duration
 	if p.pending > 0 {
@@ -1529,6 +1553,61 @@ func (p *Player) Session() (Session, bool) {
 // Restore picks up a session where it was left, paused, and loads its
 // track to play at once when asked. An invalid session leaves the player alone.
 func (p *Player) Restore(s Session) bool {
+	if !s.valid() {
+		return false
+	}
+	p.endRadio()
+	p.queue, p.order = s.Queue, s.Order
+	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
+	p.normalizeMode()
+	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
+	return true
+}
+
+// RestoreAround puts a session's queue back around the one playing, which
+// plays on: it is then as if that had been put after the session's track
+// (PlayNext) and skipped to. An invalid session leaves the player alone.
+func (p *Player) RestoreAround(s Session) bool {
+	if !s.valid() || p.track == nil || p.radio != "" {
+		return false
+	}
+	mine := make(map[music.Ref]bool, len(p.queue))
+	for _, t := range p.queue {
+		mine[t.Ref()] = true
+	}
+	var queue []music.Track
+	index := make([]int, len(s.Queue)) // in queue, -1 for one that plays with these
+	for i, t := range s.Queue {
+		index[i] = -1
+		if !mine[t.Ref()] {
+			index[i] = len(queue)
+			queue = append(queue, t)
+		}
+	}
+	first := len(queue)
+	queue = append(queue, p.queue...)
+	var order []int
+	at := 0
+	for i, k := range s.Order {
+		if index[k] >= 0 {
+			order = append(order, index[k])
+		}
+		if i == s.At {
+			at = len(order) + p.at
+			for _, k := range p.order {
+				order = append(order, first+k)
+			}
+		}
+	}
+	p.queue, p.order, p.at = queue, order, at
+	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
+	p.normalizeMode()
+	p.sync()
+	return true
+}
+
+// valid says the order has each track of the queue once, and At is in it.
+func (s *Session) valid() bool {
 	n := len(s.Queue)
 	if n == 0 || len(s.Order) != n || s.At < 0 || s.At >= n {
 		return false
@@ -1540,12 +1619,15 @@ func (p *Player) Restore(s Session) bool {
 		}
 		seen[i] = true
 	}
-	p.endRadio()
-	p.queue, p.order = s.Queue, s.Order
-	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
-	p.normalizeMode()
-	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
 	return true
+}
+
+// outEnded hears that out, playing the load of gen, came to its end: unless
+// the song was moved back before the main thread came to hear of it.
+func (p *Player) outEnded(gen int, out *audio.Player, s *checkedStream) {
+	if gen == p.gen && !p.seeking && !out.Playing() {
+		p.finish(s)
+	}
 }
 
 // finish keeps a broken stream from looking like a song played to its end.
