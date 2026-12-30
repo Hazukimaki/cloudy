@@ -381,6 +381,18 @@ func (a *app) deckRichCards(pages []deckPage) {
 	})
 }
 
+// deckFlightTag names the cover-flight slot for deck cards whose target page
+// uses headCover/landCover; daily, FM and week have no header cover flight.
+func deckFlightTag(pg deckPage) string {
+	switch pg {
+	case deckStyle:
+		return "deck-style"
+	case deckRadar:
+		return "deck-radar"
+	}
+	return ""
+}
+
 func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 	it := a.flatDeckItemOf(pg)
 	card := ui.ButtonBase().Style(s.Direction(s.Vertical), s.Gap(10), s.Align(s.Stretch), s.Justify(s.Start)).FocusRing(false).Label(it.title())
@@ -391,9 +403,9 @@ func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 	lift := easedOn(active, ui.Snappy)
 	sweep := a.deckSweep(active)
 
-	var box ui.Element
+	var flightFrom func() ui.Rect
 	card.Children(func() {
-		box = a.cardArt(card, active, -5, func() {
+		a.cardArt(card, active, -5, func() {
 			bg := ui.Box().Style(fills, s.Radius(14), s.TextColor(white)).PassThrough(true)
 			bg.Draw(func(p *ui.Painter, r ui.Rect) {
 				drawDeckSurface(p, r, 14, backdrop(art()), deep.Get(), rich.Get(), glow.Get(), pg != deckWeek, r.X+r.W*0.58, lift.Get(), sweep.Get())
@@ -414,9 +426,9 @@ func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 				case deckDaily:
 					a.richDailyVisual(active, compact)
 				case deckStyle:
-					a.richStyleVisual(hovered, active, compact)
+					flightFrom = a.richStyleVisual(hovered, active, compact)
 				case deckRadar:
-					a.richRadarVisual(active, compact)
+					flightFrom = a.richRadarVisual(active, compact)
 				case deckFM:
 					a.richFMVisual(hovered, active, compact)
 				case deckWeek:
@@ -429,12 +441,15 @@ func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 				a.flatDeckPlayCircle(hovered, it.playing, 36, it.play).Style(s.Position(s.Absolute), s.Bottom(10), s.Right(10))
 			}
 		})
-		a.landBack(box, it.cover())
 		ui.Text(now(it.title)).Style(cardName)
 		ui.Text(now(it.sub)).Style(s.FontSize(12), s.TextColor(pal.muted), s.SingleLine(true), s.Margin(-6, 0, 0, 0))
 	})
 	card.OnClick(func() {
-		a.flyFrom(it.cover(), box.Bounds(), 14)
+		if tag := deckFlightTag(pg); tag != "" && flightFrom != nil {
+			if url, from := it.cover(), flightFrom(); url != "" && from.W > 0 {
+				a.flyFromTag(url, from, 14, tag)
+			}
+		}
 		it.open()
 	})
 }
@@ -520,9 +535,10 @@ func (a *app) richDailyVisual(active, compact func() bool) {
 
 // richStyleVisual fans 3 style covers inside the 1:1 card on hover, with a
 // subtle quick "换风格" button at top-right.
-func (a *app) richStyleVisual(hovered, active, compact func() bool) {
+func (a *app) richStyleVisual(hovered, active, compact func() bool) func() ui.Rect {
 	spread := easedOn(active, ui.Animation{Spring: ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.25}})
 	songs := func() []music.Track { return a.style.songs.Tracks }
+	var front ui.Element
 
 	// Subtle quick style-picker button at top-right on hover.
 	picker := ui.ButtonBase().Label("换风格").Tooltip("换风格").FocusRing(false).Style(
@@ -540,12 +556,14 @@ func (a *app) richStyleVisual(hovered, active, compact func() bool) {
 
 	ui.Box().Style(fills, centered).PassThrough(true).Children(func() {
 		by(compact, func(small bool) {
-			front, sideSz, boxW, boxH, x0, x1 := float32(98), float32(82), float32(160), float32(112), float32(22), float32(34)
+			front = ui.Element{}
+			frontSz, sideSz, boxW, boxH, x0, x1 := float32(98), float32(82), float32(160), float32(112), float32(22), float32(34)
 			if small {
-				front, sideSz, boxW, boxH, x0, x1 = 76, 62, 122, 88, 16, 25
+				frontSz, sideSz, boxW, boxH, x0, x1 = 76, 62, 122, 88, 16, 25
 			}
 			ui.Box().Style(s.Width(boxW), s.Height(boxH), s.Margin(6, 0, 0, 0)).Children(func() {
 				by(func() int { return min(3, len(songs())) }, func(n int) {
+					front = ui.Element{}
 					for _, i := range []int{2, 1, 0} {
 						if i >= n {
 							continue
@@ -556,7 +574,7 @@ func (a *app) richStyleVisual(hovered, active, compact func() bool) {
 						} else if i == 2 {
 							side = 1
 						}
-						sz := front
+						sz := frontSz
 						if i > 0 {
 							sz = sideSz
 						}
@@ -580,17 +598,28 @@ func (a *app) richStyleVisual(hovered, active, compact func() bool) {
 								return ""
 							}, 240, 14)
 						})
+						if i == 0 {
+							front = cov
+							a.landBackTag(cov, a.deckCover(deckStyle), "deck-style")
+						}
 					}
 				})
 			})
 		})
 	})
+	return func() ui.Rect {
+		if front.Valid() {
+			return front.Bounds()
+		}
+		return ui.Rect{}
+	}
 }
 
 // richRadarVisual highlights the main radar cover with sibling radar covers
 // peeking behind and tilting gently on hover.
-func (a *app) richRadarVisual(active, compact func() bool) {
+func (a *app) richRadarVisual(active, compact func() bool) func() ui.Rect {
 	spread := easedOn(active, ui.Animation{Spring: ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.25}})
+	var mainEl ui.Element
 	ui.Row().Style(s.Position(s.Absolute), s.Top(10), s.Left(10), s.Padding(3, 8), s.Radius(8), s.Gap(4), s.Align(s.Center),
 		s.Background(s.RGBA(0, 0, 0, 0.32)), s.TextColor(white)).PassThrough(true).Children(func() {
 		ui.Icon(iconRadar).Style(square(11))
@@ -598,6 +627,7 @@ func (a *app) richRadarVisual(active, compact func() bool) {
 	})
 	ui.Box().Style(fills, centered).PassThrough(true).Children(func() {
 		by(compact, func(small bool) {
+			mainEl = ui.Element{}
 			mainSz, miniSz, boxW, boxH, x0, x1 := float32(102), float32(76), float32(156), float32(112), float32(24), float32(34)
 			if small {
 				mainSz, miniSz, boxW, boxH, x0, x1 = 78, 58, 122, 88, 18, 25
@@ -621,7 +651,7 @@ func (a *app) richRadarVisual(active, compact func() bool) {
 					})
 				}
 				mainURL := func() string { return a.radarCover(radars[0]) }
-				ui.Box().Style(s.Position(s.Absolute), s.Left((boxW-mainSz)/2), s.Top((boxH-mainSz)/2), square(mainSz), s.Radius(14),
+				mainEl = ui.Box().Style(s.Position(s.Absolute), s.Left((boxW-mainSz)/2), s.Top((boxH-mainSz)/2), square(mainSz), s.Radius(14),
 					s.Shadow(s.BoxShadow{Y: 10, Blur: 22, Spread: -6, Color: s.RGBA(0, 0, 0, 0.48)}),
 					ui.LivePose(func() s.Transform {
 						k := spread.Get()
@@ -633,9 +663,16 @@ func (a *app) richRadarVisual(active, compact func() bool) {
 						})
 					})
 				})
+				a.landBackTag(mainEl, mainURL(), "deck-radar")
 			})
 		})
 	})
+	return func() ui.Rect {
+		if mainEl.Valid() {
+			return mainEl.Bounds()
+		}
+		return ui.Rect{}
+	}
 }
 
 // richFMVisual shows the FM artwork or radio emblem, and lifts a compact inline

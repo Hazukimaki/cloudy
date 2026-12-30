@@ -483,6 +483,7 @@ type coverFlight struct {
 	from       ui.Rect
 	to         ui.Element // where it lands, once the page has it
 	rFrom, rTo float32    // its corners there, 14 if unset
+	tag        string     // optional origin slot when the same cover appears twice
 	back       bool       // it is going back to its card
 }
 
@@ -491,34 +492,53 @@ type cardOrigin struct {
 	route  route
 	url    string
 	radius float32
+	tag    string
 }
 
 // flyFrom sends a cover from its card, at from, to the page about to open.
 func (a *app) flyFrom(url string, from ui.Rect, radius float32) {
-	a.cameFrom = cardOrigin{route: a.route, url: url, radius: radius}
+	a.flyFromTag(url, from, radius, "")
+}
+
+// flyFromTag is flyFrom for a card whose cover can also appear in another
+// section on the same page; tag keeps the return flight on the same slot.
+func (a *app) flyFromTag(url string, from ui.Rect, radius float32, tag string) {
+	a.cameFrom = cardOrigin{route: a.route, url: url, radius: radius, tag: tag}
 	if a.motion == motionFull {
 		a.flights0++
-		a.flight = coverFlight{n: a.flights0, url: url, from: from, rFrom: radius}
+		a.flight = coverFlight{n: a.flights0, url: url, from: from, rFrom: radius, tag: tag}
 	}
 }
 
 // flyBack sends the cover of the page left to the card that opened it, on r,
 // if the header it is in shows.
 func (a *app) flyBack(r route) {
+	a.flight = coverFlight{}
 	o := a.cameFrom
 	if o.route != r || o.url == "" {
 		return
 	}
 	a.cameFrom = cardOrigin{}
+	url := o.url
+	if a.route.page == pageStyle {
+		if cur := styleCover(a.style.songs.Tracks); cur != "" {
+			url = cur
+		}
+	}
 	if head := a.headAt.Bounds(); a.motion == motionFull && head.W > 0 && a.headGone() < 160 {
 		a.flights0++
-		a.flight = coverFlight{n: a.flights0, url: o.url, from: head, rTo: o.radius, back: true}
+		a.flight = coverFlight{n: a.flights0, url: url, from: head, rTo: o.radius, tag: o.tag, back: true}
 	}
 }
 
 // landBack gives a cover going back its card, e, the card of url.
 func (a *app) landBack(e ui.Element, url string) {
-	if a.flight.back && a.flight.url == url {
+	a.landBackTag(e, url, "")
+}
+
+// landBackTag matches a returning cover only for the origin tagged with tag.
+func (a *app) landBackTag(e ui.Element, url, tag string) {
+	if a.flight.back && a.flight.url == url && a.flight.tag == tag {
 		a.landCover(e)
 	}
 }

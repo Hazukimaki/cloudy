@@ -538,6 +538,7 @@ func (a *app) show(r route) {
 	// Another page does not show the comments, nor this one gone back to.
 	if r != a.route {
 		a.more.social.out = false
+		a.mk.hasSkeleton = false
 	}
 	a.pageDir = pageLevel(r) - pageLevel(a.route)
 	// The page left keeps its songs no longer: shownTracks shares the list
