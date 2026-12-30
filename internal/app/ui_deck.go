@@ -97,11 +97,11 @@ const (
 	deckNudge      = 0.26 // and by itself, to show it flips
 	deckDepth      = 3200
 	deckHints      = 3   // how many times it shows it flips
-	deckTabW       = 26  // how far the bookmarks stand out at the right
-	deckTabTop     = 14  // how far down the first is
-	deckTabH       = 34  // how tall each is
-	deckTabGap     = 3   // and how far apart
-	deckEditH      = 26  // the one that edits the calendar
+	deckTabW       = 54  // how far the bookmarks stand out at the right
+	deckTabTop     = 12  // how far down the first is
+	deckTabH       = 32  // how tall each is
+	deckTabGap     = 4   // and how far apart
+	deckEditH      = 28  // the one that edits the calendar
 	deckWheelStep  = 100 // DIPs of a touchpad scroll that turn one page
 )
 
