@@ -55,4 +55,7 @@ type moreState struct {
 	// npPortrait is whether Now Playing was laid out tall, its cover and
 	// controls over the lyrics.
 	npPortrait bool
+	// npTabSwipe tracks a two-finger horizontal trackpad gesture switching
+	// Now Playing's tabs.
+	npTabSwipe npTabSwipeState
 }

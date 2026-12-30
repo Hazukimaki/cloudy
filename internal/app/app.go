@@ -665,6 +665,7 @@ func Run() error {
 			Hidden: startHidden,
 		})
 		a.keepGlass()
+		a.initWallFreePan()
 		a.setMenu()
 		if isolatedProfile {
 			quitWithParent()

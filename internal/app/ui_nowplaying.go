@@ -91,6 +91,7 @@ func (a *app) nowPlayingLayer() {
 			a.backdropCache = backdropCache{}
 			a.wallState.track, a.wallState.find = music.TrackKey{}, wallFind{}
 			a.npPointer = false
+			a.more.npTabSwipe.reset()
 		})
 		ui.Box().PassThrough(true).Style(fills, s.Background(s.RGB(0, 0, 0)), ui.LiveOpacity(now(func() float32 {
 			dim := 0.4 * a.npAt()
@@ -229,6 +230,7 @@ func (a *app) nowPlayingView() {
 		// Over the backdrop, which is positioned too: positioned elements
 		// paint over those in the flow.
 		ui.Column().Style(fills, ui.LiveOpacity(func() float32 { return easeRange(a.npAt(), npTextStart, 0.95) })).
+			OnScroll(a.npTabSwipe).
 			Children(func() { a.nowPlayingBody(v) })
 		a.commentDrawer(v.tr, v.w)
 		a.npCalmCover(v)
@@ -1401,7 +1403,10 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	hovered := hovering(scroll)
 	wheeled := ui.NewSignal(false)
 	c, stopWheel := ui.Current(), func() {}
-	scroll.OnScroll(func(ui.ScrollEvent) bool {
+	scroll.OnScroll(func(ev ui.ScrollEvent) bool {
+		if a.npTabSwipeHorizontal(ev) {
+			return false
+		}
 		stopWheel()
 		if t.calm == nil || npCalmFade(ui.Untrack(t.calm)) < 1 {
 			// Enable bars before the scroll container handles the wheel so the

@@ -143,7 +143,8 @@ func (a *app) npCalmCover(v *npView) {
 	when(func() bool { return st.calm && a.npPointer }, func() {
 		ui.Box().Style(fills, s.Top(topBar()), s.Cursor(s.CursorNone)).
 			OnPress(func(bool) { st.wake() }).
-			OnScroll(func(ui.ScrollEvent) bool {
+			OnScroll(func(ev ui.ScrollEvent) bool {
+				a.more.npTabSwipe.swallowGesture(ui.Current(), ev)
 				st.wake()
 				return true
 			})

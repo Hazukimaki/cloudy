@@ -38,6 +38,11 @@ type wallState struct {
 	// The song the wall last brought into view, none until it shows.
 	track music.TrackKey
 	find  wallFind
+	// freeRect is the visible cover-wall region (between the song header
+	// and the bottom bar) in content DIPs. DirectManipulation supplies
+	// positions and deltas in window DIPs, before MyGo's content zoom.
+	freeRect ui.Rect
+	freePan  func(dx, dy float32)
 }
 
 // wallLayout is how the wall lays out its covers in an area: as many
@@ -108,7 +113,44 @@ func (a *app) wallPane(v *npView) {
 	wallY := func() float32 { return top + songH() - frost/2 }
 	a.wall(wallY, v.w, func() float32 { return v.h() - wallY() }, frost, foot, frost)
 	a.wallSong(top, songH)
-	a.wallBar(v.accent)
+	bar := a.wallBar(v.accent)
+	ui.Watch(func() ui.Rect {
+		y0 := top + songH()
+		barH := bar.Size().Get().Height
+		if barH <= 0 {
+			barH = foot
+		}
+		h := max(0, v.h()-y0-barH)
+		return ui.Rect{X: 0, Y: y0, W: v.w(), H: h}
+	}, func(r, _ ui.Rect) {
+		a.wallState.freeRect = r
+	})
+	ui.OnCleanup(func() { a.wallState.freeRect = ui.Rect{} })
+}
+
+// wallFreePanAt reports whether (x, y), in window DIPs, lies over the cover
+// wall itself so Windows DirectManipulation routes touchpad contacts there
+// through an unrailed 2D viewport.
+func (a *app) wallFreePanAt(x, y float64) bool {
+	if !a.npShown() || a.npPane != paneWall || a.wallState.freePan == nil {
+		return false
+	}
+	if a.dialogsUp > 0 || a.menu.open || a.more.queue.open || a.settingsView.open || a.npScrub.held || a.more.npCalm.calm {
+		return false
+	}
+	r := a.wallState.freeRect
+	if r.W <= 0 || r.H <= 0 {
+		return false
+	}
+	z := a.uiZoom()
+	fx, fy := float32(x)/z, float32(y)/z
+	if fx < r.X || fx >= r.X+r.W || fy < r.Y || fy >= r.Y+r.H {
+		return false
+	}
+	if a.npComments && fx >= r.W-npDrawerWidth(r.W)-16 {
+		return false
+	}
+	return true
 }
 
 // wallSong is the song playing, over the wall: its cover, which breathes
@@ -304,11 +346,28 @@ func (a *app) wall(y, w, h func() float32, top, foot, frost float32) {
 	area := ui.Box().Key("wall").Style(s.Position(s.Absolute), s.Top(y), s.Left(0), s.Right(0), s.Bottom(0), s.Overflow(s.Clip))
 	// The trackpad and the wheel move it at once: the fingers carry it,
 	// and their momentum, as far as it goes.
-	area.OnScroll(func(ev ui.ScrollEvent) bool {
-		dx, dy := ev.Distance()
+	panBy := func(dx, dy float32) {
 		ws.off = ws.shown // a glide stops where it shows
 		at := addPoint(ws.shown, ws.pan)
-		ws.pan = subPoint(lay().clamp(ui.Point{X: at.X - dx, Y: at.Y - dy}), ws.shown)
+		l := layWall(len(pl.Queue()), ui.Untrack(w), ui.Untrack(h), top, foot)
+		ws.pan = subPoint(l.clamp(ui.Point{X: at.X - dx, Y: at.Y - dy}), ws.shown)
+	}
+	ws.freePan = func(dx, dy float32) {
+		if a.dialogsUp > 0 { // A dialog may have opened during inertia.
+			return
+		}
+		a.more.npTabSwipe.reset()
+		z := a.uiZoom()
+		panBy(dx/z, dy/z)
+		a.redraw()
+	}
+	ui.OnCleanup(func() { ws.freePan = nil })
+	area.OnScroll(func(ev ui.ScrollEvent) bool {
+		if a.npTabSwipeConsuming(ev) {
+			return true
+		}
+		dx, dy := ev.Distance()
+		panBy(dx, dy)
 		return true
 	})
 	area.Effect(newWallSoften(frost, foot, true))
@@ -529,10 +588,11 @@ func (a *app) wallTile(i int, tr music.Track, look func() wallLook) ui.Element {
 
 // wallBar is the controls along the foot of the wall: where the song is,
 // and the transport between how far it has gone and how far it has left.
-func (a *app) wallBar(accent func() s.Color) {
+func (a *app) wallBar(accent func() s.Color) ui.Element {
 	ticks := a.nTicks(here(), true)
 	pl := a.pl
-	ui.Column().Key("wall-bar").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(0, 48, 24, 48), s.Gap(10)).Children(func() {
+	bar := ui.Column().Key("wall-bar").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(0, 48, 24, 48), s.Gap(10))
+	bar.Children(func() {
 		a.scrubber(&a.npScrub, just(white.Alpha(0.18)), just(white.Alpha(0.9)), func() s.Color { return accent().Mix(white, 0.35) }, 14)
 		ui.Row().Style(s.Gap(14), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
@@ -550,6 +610,7 @@ func (a *app) wallBar(accent func() s.Color) {
 			})
 		})
 	})
+	return bar
 }
 
 func addPoint(p, q ui.Point) ui.Point { return ui.Point{X: p.X + q.X, Y: p.Y + q.Y} }
