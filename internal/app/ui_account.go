@@ -40,6 +40,11 @@ type loginState struct {
 // boot signs in with the session in the keychain, if any, then loads the
 // home page for whoever is listening.
 func (a *app) boot() {
+	if a.win == nil && a.testMain == nil {
+		// post would drop the answer. Don't leave retries running after
+		// the source that started them has been unloaded.
+		return
+	}
 	a.homeLoading = true
 	gen := a.accountGen
 	go func() {

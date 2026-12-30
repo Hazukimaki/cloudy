@@ -31,6 +31,31 @@ export const cloudy = {
   podcasts: { created: ({user}) => [{id: "c", name: user}] },
 };`
 
+// A source switch with no receiver for the answer used to leave a login
+// retry running against the next test's source.
+func TestBootNeedsReceiver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		withSources(t, newDemoSource(accountSource()))
+		old := accountOf
+		defer func() { accountOf = old }()
+		calls := 0
+		accountOf = func() (*music.Account, error) { calls++; return nil, nil }
+		a := newTestApp()
+		a.boot()
+		synctest.Wait()
+		if calls != 0 {
+			t.Fatal("asked for an account with nowhere to post the answer")
+		}
+		posted := false
+		a.testMain = func(func()) { posted = true }
+		a.boot()
+		synctest.Wait()
+		if calls != 1 || !posted {
+			t.Fatalf("with a receiver: %d calls, posted %v", calls, posted)
+		}
+	})
+}
+
 // swapApp is signed in to a plugin that is the main source.
 func swapApp(t *testing.T) (*app, *plugin.Plugin) {
 	freshStates(t)
