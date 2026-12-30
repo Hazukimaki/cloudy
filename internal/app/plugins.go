@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -365,6 +366,7 @@ func (a *app) pluginSettingWritten(p *plugin.Plugin, w pluginWrite, err error) {
 
 // Checking releases must not block adding or removing plugins.
 func (a *app) checkInstalledPlugins() {
+	a.plugins.checked = time.Now()
 	for id, p := range a.plugins.installed {
 		if p.Repository() == "" {
 			continue

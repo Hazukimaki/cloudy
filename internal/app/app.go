@@ -736,6 +736,13 @@ func Run() error {
 		a.win.OnEnterFullScreen(turned)
 		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
+		if startHidden {
+			// The updater takes an update for good once its first start
+			// shows a window. In the tray, none may show before the
+			// computer is turned off, and the next start went back to the
+			// version before.
+			time.AfterFunc(startSettles, func() { mygo.RunOnMain(mygo.Updater.ConfirmStart) })
+		}
 		if shotHook != nil {
 			shotHook(a)
 		}
