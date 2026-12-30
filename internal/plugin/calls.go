@@ -100,7 +100,7 @@ func (p *Plugin) callContext(ctx context.Context, method string, params, out any
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return music.ErrNoSource
+		return music.ErrRestarting
 	}
 	if !p.Can(root) {
 		p.mu.Unlock()
@@ -114,7 +114,8 @@ func (p *Plugin) callContext(ctx context.Context, method string, params, out any
 		method == "cloudy.cloud.upload"
 	changeAccount := method == "signIn" || method == "signOut"
 	importCookie := method == "cloudy.membership.importCookie"
-	parent := p.life
+	life := p.life
+	parent := life
 	if accountCall {
 		if p.accountChanges != 0 {
 			p.mu.Unlock()
@@ -180,8 +181,11 @@ func (p *Plugin) callContext(ctx context.Context, method string, params, out any
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if f.err != nil && accountCall && parent.Err() != nil {
-			return music.ErrNoSource
+		if f.err != nil && accountCall && parent.Err() != nil && life.Err() == nil {
+			return music.ErrNoSource // for the account that was
+		}
+		if f.err == music.ErrNoSource || f.err != nil && life.Err() != nil {
+			return music.ErrRestarting
 		}
 		if f.err != nil || out == nil {
 			return f.err

@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
+	"github.com/nya-owo/cloudy/internal/local"
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/store"
 	"github.com/nya-owo/cloudy/internal/store/legacy"
@@ -67,10 +70,24 @@ var tagDownload = func(item download.Item) bool {
 	if tr.Source != music.Local {
 		if l, err := sourceLyrics(tr); err == nil && l.LRC != "" {
 			tags.Lyrics = l.LRC
-			os.WriteFile(download.LyricsPath(item.Path), []byte(l.LRC), 0o644)
+			writeLyricsBeside(item.Path, l.LRC)
 		}
 	}
 	return taggable && download.WriteTags(item.Path, tags) == nil
+}
+
+// writeLyricsBeside keeps lrc beside the song at path, unless there are
+// lyrics by that name: the listener's own, or those of the same song in
+// another format.
+func writeLyricsBeside(path, lrc string) {
+	f, err := os.OpenFile(download.LyricsPath(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return
+	}
+	_, err = f.WriteString(lrc)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		os.Remove(f.Name())
+	}
 }
 
 // searchSongs finds songs at the account's source; tests replace it.
@@ -214,20 +231,28 @@ func (a *app) downloadQueuePath() string {
 }
 
 // saveDownloadQueue keeps the queue, so that a song waiting, or the one
-// downloading as the app quit, is downloaded once it opens again.
+// downloading as the app quit, is downloaded once it opens again. Until
+// restoreDownloadQueue picks up what was left at the last quit, that is kept
+// too.
 func (a *app) saveDownloadQueue() {
+	fails, kept := a.dl.queue.failed, a.dl.queue.kept()
+	if !a.dl.queue.restored {
+		left := a.downloadsLeft()
+		q := jobQueue[music.Track, songKey]{waiting: kept, failed: slices.Clone(fails)}
+		q.restore(left.queue, left.failed)
+		fails, kept = q.failed, q.waiting
+	}
 	var failed []failedDownload
-	for _, f := range a.dl.queue.failed {
+	for _, f := range fails {
 		failed = append(failed, failedDownload{legacy.Saved{Track: f.item}, f.reason})
 	}
-	kept := a.dl.queue.kept()
 	queue := make([]legacy.Saved, len(kept))
 	for i, t := range kept {
 		queue[i].Track = t
 	}
 	path := a.downloadQueuePath()
 	if store.Path(path) == path {
-		saveQueueFile(path, queue, failed)
+		recordWrites.save(path, func() { saveQueueFile(path, queue, failed) })
 		return
 	}
 	var current store.DownloadQueue
@@ -244,7 +269,7 @@ func (a *app) saveDownloadQueue() {
 			old.Failed = append(old.Failed, f)
 		}
 	}
-	store.Save(path, current, old)
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 // restoreDownloadQueue picks the queue up where the app left it, once the
@@ -252,16 +277,43 @@ func (a *app) saveDownloadQueue() {
 func (a *app) restoreDownloadQueue() {
 	q := &a.dl.queue
 	if q.restored {
+		a.pumpDownload() // the network, or the account, is back
 		return
 	}
-	q.restored = true
-	path := a.downloadQueuePath()
-	var queue []music.Track
-	var failed []failedJob[music.Track]
+	left := a.downloadsLeft()
+	q.restored, a.dl.left = true, nil
+	if len(left.queue) == 0 && len(left.failed) == 0 {
+		return
+	}
+	q.restore(left.queue, left.failed)
+	if len(left.queue) > 0 {
+		a.toast = "继续下载上次没完成的歌曲"
+	}
+	a.pumpDownload()
+	a.redraw()
+}
+
+// leftDownloads is the queue of downloads as the app left it.
+type leftDownloads struct {
+	queue  []music.Track
+	failed []failedJob[music.Track]
+}
+
+// downloadsLeft reads the queue left at the last quit, once: a song queued
+// before it is picked up is then kept in the same file.
+func (a *app) downloadsLeft() leftDownloads {
+	if a.dl.left == nil {
+		queue, failed := readDownloadsLeft(a.downloadQueuePath())
+		a.dl.left = &leftDownloads{queue, failed}
+	}
+	return *a.dl.left
+}
+
+func readDownloadsLeft(path string) (queue []music.Track, failed []failedJob[music.Track]) {
 	if dest := store.Path(path); dest != path {
 		var kept store.DownloadQueue
 		if store.ReadJSON(dest, &kept) != nil {
-			return
+			return nil, nil
 		}
 		paused := kept.Imported
 		for _, t := range kept.Queue {
@@ -277,7 +329,7 @@ func (a *app) restoreDownloadQueue() {
 	} else {
 		kept, ok := readQueueFile[legacy.Saved, failedDownload](path)
 		if !ok {
-			return
+			return nil, nil
 		}
 		for _, t := range kept.Queue {
 			queue = append(queue, t.Track)
@@ -286,12 +338,7 @@ func (a *app) restoreDownloadQueue() {
 			failed = append(failed, failedJob[music.Track]{f.Track.Track, f.Reason})
 		}
 	}
-	q.restore(queue, failed)
-	if len(queue) > 0 {
-		a.toast = "继续下载上次没完成的歌曲"
-	}
-	a.pumpDownload()
-	a.redraw()
+	return queue, failed
 }
 
 // retryDownloads queues again the failed songs of keys (songKey), or all
@@ -305,22 +352,84 @@ func (a *app) retryDownloads(keys ...string) {
 	a.redraw()
 }
 
-// removeDownload deletes a downloaded song, and once it is gone what was
-// written beside it: its lyrics. A song in use by another program stays, and
-// its lyrics with it.
-func removeDownload(path string) error {
+// songFolders are the songs of the folders some are deleted from, each read
+// once, however many go: by their name in lower case, the formats there are.
+type songFolders map[string]map[string]map[string]bool
+
+func nameAndFormat(path string) (name, ext string) {
+	name = strings.ToLower(filepath.Base(path))
+	ext = filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext
+}
+
+func (f songFolders) formats(path string) map[string]bool {
+	dir := filepath.Dir(path)
+	songs, read := f[dir]
+	if !read {
+		songs = map[string]map[string]bool{}
+		files, _ := os.ReadDir(dir)
+		for _, e := range files {
+			if name, ext := nameAndFormat(e.Name()); local.Playable(ext) {
+				if songs[name] == nil {
+					songs[name] = map[string]bool{}
+				}
+				songs[name][ext] = true
+			}
+		}
+		f[dir] = songs
+	}
+	name, _ := nameAndFormat(path)
+	return songs[name]
+}
+
+// remove deletes a downloaded song, and once it is gone what was written
+// beside it: its lyrics. A song in use by another program stays, and its
+// lyrics with it; so do lyrics another song of that name is left with, and
+// those that are not Cloudy's.
+func (f songFolders) remove(path string) error {
+	lrc := download.LyricsPath(path)
+	ours := wroteLyrics(path, lrc)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	os.Remove(download.LyricsPath(path))
+	if !ours {
+		return nil
+	}
+	formats := f.formats(path)
+	_, ext := nameAndFormat(path)
+	delete(formats, ext)
+	if len(formats) == 0 {
+		os.Remove(lrc)
+	}
 	return nil
+}
+
+// wroteLyrics reports whether the lyrics at lrc are what Cloudy wrote beside
+// the song at path: the same as in its tags, or, where they hold none, as in
+// a format it writes no tags in, there within minutes of the song.
+func wroteLyrics(path, lrc string) bool {
+	b, err := os.ReadFile(lrc)
+	if err != nil {
+		return false
+	}
+	if download.Taggable(path) {
+		if in := local.LyricsOf(path); in != "" {
+			return strings.TrimSpace(string(b)) == in
+		}
+	}
+	beside, err := os.Stat(lrc)
+	song, songErr := os.Stat(path)
+	if err != nil || songErr != nil {
+		return false
+	}
+	after := beside.ModTime().Sub(song.ModTime())
+	return after > -2*time.Second && after < 5*time.Minute
 }
 
 // dropEmptyDownloadDirs takes away the folders a deleted song left empty,
 // up to the download folder: laid out in folders of its artist or album
 // (#83), they would stay behind. A folder with anything in it stays.
-func (a *app) dropEmptyDownloadDirs(path string) {
-	root := a.downloadFolder()
+func dropEmptyDownloadDirs(root, path string) {
 	for dir := filepath.Dir(path); pathWithin(root, dir) && downloadPathKey(dir) != downloadPathKey(root); dir = filepath.Dir(dir) {
 		if os.Remove(dir) != nil {
 			return

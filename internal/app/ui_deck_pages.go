@@ -15,9 +15,9 @@ import (
 
 // The pages of the home page's calendar beyond the daily card and 风格推荐:
 // the personal FM, playing there; 私人雷达, with the other radars beside
-// it; and 听歌周报, the songs played most in the last seven days. Which of
-// them the calendar holds, and in what order, the listener picks, in the
-// settings or under the bookmarks at the calendar's side.
+// it; and 听歌周报, the songs played most this week. Which of
+// them the calendar holds, and in what order, the listener picks in the
+// settings.
 
 // deckAll is every page the calendar may hold, in the order it holds them
 // unless the listener orders them otherwise.
@@ -33,7 +33,7 @@ func deckName(pg deckPage) string {
 	return [...]string{"每日推荐", "风格推荐", "私人 FM", "私人雷达", "听歌周报"}[pg]
 }
 
-// deckShort is a page's short horizontal label on its bookmark.
+// deckShort is a page's name on its bookmark, two characters.
 func deckShort(pg deckPage) string {
 	return [...]string{"日推", "风格", "FM", "雷达", "周报"}[pg]
 }
@@ -166,8 +166,8 @@ func (a *app) deckTint(pg deckPage) s.Color {
 	return rich
 }
 
-// deckInner is how wide the calendar's pages are.
-func (a *app) deckInner() float32 { return a.pageWidth() - 2*pagePad - deckTabW }
+// deckInner is how wide the calendar's pages are, spread.
+func (a *app) deckInner() float32 { return a.pageWidth() - 2*pagePad - deckGive }
 
 // deckSheet is a page of the calendar laid out as the daily card is: a
 // card as tall, in the colors of cover, words at the left and side at the
@@ -425,30 +425,48 @@ func (a *app) radarSheet(back func() bool) {
 
 // deckTabs are the calendar's bookmarks, at its right: one a page, the
 // front page's out the farthest and lit, each flipping to its page when
-// clicked, the pages before it flipping by in turn; and one under them
-// that opens what the calendar holds.
+// clicked, the pages before it flipping by in turn. At rest they are behind
+// the front page; they slide out from under it as the calendar spreads, the
+// lower ones a little after, and back as it closes. In lite motion they
+// only fade.
 func (a *app) deckTabs(pages []deckPage) {
 	d := &a.deck
-	// All of them, the one that edits too, beside the front page, which is
-	// all of the calendar at rest: shorter, as many as there are need.
-	tall := min(deckTabH, (dailyHeight-2*deckTabTop-deckEditH)/float32(max(len(pages), 1))-deckTabGap)
-	// The strip of a bookmark standing out as far as out, colored by look.
-	face := func(out *ui.Animated, look ...s.Attr) ui.Element {
-		return ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(func() float32 { return 4 - out.Get() }), s.Width(deckTabW+dailyRadius-4),
-			s.Radius(8), s.Padding(0, 8, 0, dailyRadius+8), s.Align(s.Center), s.Justify(s.Center)).Style(look...)
-	}
-	size := s.Width(deckTabW + dailyRadius)
+	size := s.Width(deckTabW)
 	ui.Column().Style(s.Position(s.Absolute), s.Top(deckTabTop), s.Right(0), size, s.Gap(deckTabGap), s.ZIndex(1)).Children(func() {
-		for _, pg := range pages {
+		for i, pg := range pages {
 			front := func() bool { return pg == d.front && !d.flipping || d.targeting && pg == d.target }
-			tab := ui.ButtonBase().Style(s.Height(tall), size).FocusRing(false).Label("翻到" + deckName(pg))
+			tab := ui.ButtonBase().Style(s.Height(deckTabH), size).FocusRing(false).Label("翻到" + deckName(pg))
 			over := hovering(tab)
-			out := eased(func() float32 { return b2f(front())*4 + b2f(over.Get())*3 }, ui.Snappy)
-			lit := eased(func() float32 { return 0.55 + 0.45*b2f(front() || over.Get()) }, ui.Animation{Duration: 160 * time.Millisecond})
+			follow(tab.FocusVisible, func(on, was bool) {
+				if on != was {
+					d.keyed[pg] = on
+					a.redraw()
+				}
+			})
+			hot := func() bool { return front() || over.Get() || d.keyed[pg] }
+			out := eased(func() float32 { return b2f(hot()) * deckTabOut }, ui.Snappy)
 			tint := inkTo(func() s.Color { return a.deckTint(pg) }, ui.Animation{Duration: 600 * time.Millisecond})
 			// The front page's, and one under the pointer, in the page's
-			// colors; the rest plain, as the one that edits.
-			k := now(func() float32 { return clamp01((lit.Get() - 0.55) / 0.45) })
+			// colors; the rest plain.
+			lit := easedOn(hot, motionHover)
+			k := now(func() float32 { return clamp01(lit.Get()) })
+			// How far it has come out from under the page.
+			come := ui.NewAnimated(ui.Untrack(func() float32 { return b2f(d.open()) }), growQuick)
+			follow(d.open, func(open, _ bool) {
+				switch a.motionLevel() {
+				case motionOff:
+					come.Jump(b2f(open))
+				case motionLite:
+					come.Animate(b2f(open), motionFade)
+				default:
+					anim := growClose
+					if open {
+						anim = growQuick
+						anim.Spring.Duration += time.Duration(i) * deckTabLag
+					}
+					come.Animate(b2f(open), anim)
+				}
+			})
 			tab.OnClick(func() {
 				if !(pg == d.front && !d.flipping) {
 					d.target, d.targeting = pg, true
@@ -456,44 +474,36 @@ func (a *app) deckTabs(pages []deckPage) {
 				}
 			})
 			tab.Children(func() {
-				face(out, s.Background(now(func() s.Color { return a.pal.faint.Alpha(0.6).Mix(tint.Get(), k()) })),
+				ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(func() float32 { return deckTabOut - out.Get() }), s.Width(deckTabW+dailyRadius-deckTabOut),
+					s.Radius(8), s.Padding(0, 0, 0, dailyRadius), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(now(func() s.Color { return a.pal.faint.Alpha(0.6).Mix(tint.Get(), k()) })),
 					s.Shadow(func() []s.BoxShadow {
 						return []s.BoxShadow{{Y: 4, Blur: 10, Spread: -4, Color: s.RGBA(0, 0, 0, 0.3*k())}}
 					}),
-					s.TextColor(now(func() s.Color { return a.pal.muted.Mix(white, k()) }))).Children(func() {
+					s.TextColor(now(func() s.Color { return a.pal.text.Alpha(0.75).Mix(white, k()) })),
+					ui.LiveOpacity(now(func() float32 {
+						if a.motionLevel() == motionLite {
+							return clamp01(come.Get())
+						}
+						return clamp01(come.Get() * 4)
+					})),
+					ui.LivePose(now(func() s.Transform {
+						if a.motionLevel() == motionLite {
+							return s.Transform{}
+						}
+						// Past the page's edge, whose corner is round.
+						return s.Transform{X: -(deckTabW + 6) * (1 - come.Get())}
+					}))).Children(func() {
 					ui.Text(deckShort(pg)).Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true))
 				})
 			})
 		}
-		edit := ui.ButtonBase().Style(s.Height(deckEditH), size).FocusRing(false).Label("编辑台历")
-		over := hovering(edit)
-		open := func() bool { return over.Get() || d.editing }
-		out := eased(func() float32 { return b2f(open()) * 3 }, ui.Snappy)
-		edit.OnClick(func() {
-			switch {
-			case d.editing:
-				d.editing = false
-			case !a.growJustShut("deck-edit"):
-				d.editing = true
-			}
-		})
-		edit.Children(func() {
-			face(out, s.Background(now(func() s.Color { return a.pal.faint.Alpha(0.6 + 0.4*b2f(open())) }))).Children(func() {
-				ui.Icon(iconSettings).Style(square(14), s.TextColor(now(func() s.Color {
-					if open() {
-						return a.pal.text
-					}
-					return a.pal.muted
-				})))
-			})
-		})
-		a.deckEditPane(edit)
 	})
 }
 
 // deckDesc says what a page shows.
 func deckDesc(pg deckPage) string {
-	return [...]string{"今天的 30 首推荐", "按你选的风格挑选", "无尽推荐，直接在首页收听", "每天更新的雷达歌单", "最近 7 天听得最多的歌"}[pg]
+	return [...]string{"今天的 30 首推荐", "按你选的风格挑选", "无尽推荐，直接在首页收听", "每天更新的雷达歌单", "这一周听得最多的歌"}[pg]
 }
 
 // drawer builds fn under what comes before it while open, growing into
@@ -835,26 +845,14 @@ func (a *app) deckSettings(k *settingsKit) {
 	})
 }
 
-// deckEditPane is what the calendar holds, in a pane that grows out of the
-// bookmark under its bookmarks, up and to the left, over the calendar's
-// right side: the bookmarks stay in view beside it, in the order its rows
-// are dragged to. It floats, as the queue does, rather than open a drawer
-// under the calendar that left the page empty to its left.
+// deckEditPane opens the card editor below the home heading.
 func (a *app) deckEditPane(from ui.Element) {
 	d := &a.deck
 	l := here()
-	cards := a.deckIsCards()
-	title := "编辑台历"
-	if cards {
-		title = "编辑首页卡片"
-	}
+	const title = "编辑首页卡片"
 	a.growing("deck-edit", func() bool { return d.editing }, growOpen, func(g *grown) {
 		if at := from.Bounds(); at.W > 0 {
-			rad := float32(8)
-			if cards {
-				rad = 14
-			}
-			g.from, g.radius, g.use = at, rad, true
+			g.from, g.radius, g.use = at, 14, true
 		}
 		ink := a.inkOn(false)
 		ui.Overlay(func() {
@@ -870,22 +868,15 @@ func (a *app) deckEditPane(from ui.Element) {
 					h = 400
 				}
 				top, bottom := a.insets()
-				if cards {
-					right := max(w+12, r.X+r.W)
-					y := r.Y + r.H + 8
-					if winH := a.wc.Size().Get().Height; winH > 0 {
-						maxY := winH - bottom - h - 12
-						if y > maxY {
-							y = max(top+8, maxY)
-						}
+				right := max(w+12, r.X+r.W)
+				y := r.Y + r.H + 8
+				if winH := a.wc.Size().Get().Height; winH > 0 {
+					maxY := winH - bottom - h - 12
+					if y > maxY {
+						y = max(top+8, maxY)
 					}
-					return ui.Rect{X: right - w, Y: y, W: w}
 				}
-				// Its right edge a little inside the calendar's, left of the
-				// bookmarks that stand out past it; its foot on the
-				// bookmark's, or lower where the window is short.
-				right := r.X + dailyRadius - 12
-				return ui.Rect{X: right - w, Y: max(top+8, r.Y+r.H-h), W: w}
+				return ui.Rect{X: right - w, Y: y, W: w}
 			}
 			shape := a.growPane(g, growSpec{full: full, guess: 400, radius: 20}, func(panel ui.Element) {
 				panel.Style(s.Padding(10, 8, 12, 8), s.TextColor(ink.text)).Label(title)

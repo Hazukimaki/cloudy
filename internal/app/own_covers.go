@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -83,8 +84,13 @@ func (a *app) ownCoverMap() map[string]ownCover {
 		oc.loaded = true
 		oc.m = map[string]ownCover{}
 		if path := a.ownCoversFile(); path != "" {
-			store.ReadJSON(store.Path(path), &oc.m)
-			if store.Path(path) != path {
+			dest := store.Path(path)
+			if errors.Is(store.ReadJSON(dest, &oc.m), store.ErrCorrupt) && dest != path {
+				// The copy for an older Cloudy has the same covers.
+				dest, oc.m = path, map[string]ownCover{}
+				store.ReadJSON(path, &oc.m)
+			}
+			if dest != path {
 				for key, cover := range oc.m {
 					if text, ok := strings.CutPrefix(key, "playlist:"); ok {
 						if ref, err := music.ParseKey(text); err == nil {
@@ -121,7 +127,7 @@ func (a *app) saveOwnCovers() {
 		}
 		old[key] = store.OwnCover(cover)
 	}
-	store.Save(path, current, old)
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 // applyOwnCovers gives the songs of items the covers chosen for them.
@@ -222,7 +228,6 @@ func (a *app) setOwnCover(key, songPath string, b []byte, ext string) error {
 	was, had := m[key]
 	oc := ownCover{Path: path}
 	if had {
-		os.Remove(was.Path)
 		oc.Orig = was.Orig
 	} else if songPath != "" {
 		oc.Orig = a.songCoverNow(songPath)
@@ -230,6 +235,9 @@ func (a *app) setOwnCover(key, songPath string, b []byte, ext string) error {
 	m[key] = oc
 	a.saveOwnCovers()
 	a.ownCoversChanged(songPath)
+	if had {
+		os.Remove(was.Path) // nothing names it now
+	}
 	return nil
 }
 
@@ -242,7 +250,6 @@ func (a *app) resetOwnCover(key, songPath string) {
 		return
 	}
 	delete(m, key)
-	os.Remove(oc.Path)
 	a.saveOwnCovers()
 	if songPath != "" {
 		for _, items := range [][]download.Item{a.dl.items, a.lib.items} {
@@ -254,6 +261,7 @@ func (a *app) resetOwnCover(key, songPath string) {
 		}
 	}
 	a.ownCoversChanged(songPath)
+	os.Remove(oc.Path)
 	a.toast = "已恢复原封面"
 }
 
@@ -280,8 +288,39 @@ func (a *app) ownCoversChanged(songPath string) {
 			a.setLibrary(a.lib.items)
 			a.libraryStore().Save(a.lib.items)
 		}
+		a.recoverSong(songPath)
 	}
 	a.redraw()
+}
+
+// recoverSong gives the song at path its cover of now wherever else it is
+// kept: queued, playing, and among the songs played.
+func (a *app) recoverSong(path string) {
+	cover, key := a.songCoverNow(path), downloadPathKey(path)
+	of := func(t *music.Track) bool {
+		return t.LocalPath != "" && downloadPathKey(t.LocalPath) == key && t.Album.ImageURL != cover
+	}
+	playing := a.pl.Current()
+	shown := playing != nil && of(playing)
+	a.pl.Retrack(func(t *music.Track) {
+		if of(t) {
+			t.Album.ImageURL = cover
+		}
+	})
+	if shown {
+		a.pl.RefreshCover()
+	}
+	a.loadHistory()
+	changed := false
+	for i := range a.recent.played {
+		if t := &a.recent.played[i].Track.Track; of(t) {
+			t.Album.ImageURL, changed = cover, true
+		}
+	}
+	if changed {
+		a.recent.invalidate()
+		a.saveHistory()
+	}
 }
 
 // ownCoverActions are the menu's rows to change the cover under key, and to

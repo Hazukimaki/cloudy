@@ -38,7 +38,7 @@ const (
 	pageCloud
 	pageStyle // the day's songs in the styles picked
 	pageLocal // the listener's own music, in the folders they chose
-	pageWeek  // 本周听歌排行, the songs played most in the last seven days
+	pageWeek  // 本周听歌排行, the songs played most this week
 	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
 	pageHistoryDaily
 )
@@ -147,6 +147,7 @@ type app struct {
 	naming         nameDialog         // the name of a playlist asked for
 	deleting       deleteDialog       // whether to delete a playlist, asked
 	signingOut     bool               // whether to sign out, asked
+	signOutBusy    bool               // the source is signing out
 	liked          map[music.Ref]bool // the songs the listener likes
 	likeEdits      map[music.Ref]*likeEdit
 	likeNext       time.Time                // earliest next individual song request
@@ -184,6 +185,11 @@ type app struct {
 	homeLoading       bool
 	homeGen           int       // counts loads of the home page, to drop what an old one gives
 	homeAt            time.Time // when what the home page shows was asked for
+	// homeShort says some of the home page did not come, and is asked for
+	// again at homeNext, homeTries times by now.
+	homeShort bool
+	homeTries int
+	homeNext  time.Time
 
 	playlists           map[music.Ref]*music.Playlist
 	loadingPl           map[music.Ref]bool
@@ -385,8 +391,10 @@ type app struct {
 	// The covers the listener chose for their playlists and songs.
 	ownCovers ownCovers
 	opened    *openedFiles // the songs opened with Cloudy, coming in
+	openedGen int          // the queue they began (RadioGeneration), nothing playing before
 
 	restored     bool        // playback picked up where it was left
+	sessionWaits bool        // it is to be, once the account answers: nothing is saved over it until then
 	savedSession string      // the session as last kept
 	sessionDue   bool        // a save of the session is due
 	resume       resumeState // where playlists were left (#145)
@@ -568,6 +576,9 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		catchCrashes() // App.Run had them written to the framework's log
 		a.settings = loadSettings()
+		if a.settings.unread {
+			a.toast = "设置文件暂时读不出来，这次改的设置不会保存，重新打开 Cloudy 再试"
+		}
 		if isolatedProfile {
 			a.settings.GlobalKeys = false
 			a.settings.UpdateChecks = false
@@ -686,6 +697,7 @@ func Run() error {
 		})
 		a.win.OnHide(func() {
 			a.perf.event("window hidden")
+			a.endRecording()
 			a.syncDock()
 			a.privateWindowPaused()
 			a.releaseHidden(true)
@@ -695,8 +707,8 @@ func Run() error {
 			if a.settingsView.open && a.orpheusKnown != nil {
 				// The user may be returning from Windows Default Apps.
 				a.orpheusKnown = nil
-				a.redraw()
 			}
+			a.redraw() // for typingKeys
 			a.readMaterial()
 			a.freshenPersonal()
 			a.syncListening(false)
@@ -704,6 +716,8 @@ func Run() error {
 			a.privateWindowFocused(time.Now())
 		})
 		a.win.OnBlur(func() {
+			a.endRecording()
+			a.redraw() // for typingKeys
 			a.privateWindowBlur(time.Now())
 			a.releaseAfter(blurDelay, eventWorth)
 		})
@@ -750,6 +764,9 @@ func Run() error {
 		// A window restored in full screen (by a run that ended in it) is
 		// known to be, so that F11 takes it out.
 		a.npFull = a.win.IsFullScreen()
+		turned := func() { a.post(func() { a.sawFullScreen(a.win.IsFullScreen()) }) }
+		a.win.OnEnterFullScreen(turned)
+		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
@@ -773,12 +790,14 @@ func Run() error {
 	})
 	a.followProgress()
 	keep := func() {
+		a.dl.queue.leave()
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
+		recordWrites.finish(5 * time.Second)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()
