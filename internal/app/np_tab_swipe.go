@@ -65,9 +65,13 @@ func (s *npTabSwipeState) endGesture(c *ui.Context, swallow bool) {
 	}
 }
 
-func (s *npTabSwipeState) armRest(c *ui.Context) {
+// Only infer a lift when the platform doesn't report one. Fingers can
+// rest on the pad between two ScrollMoved events of the same gesture.
+func (s *npTabSwipeState) armRest(c *ui.Context, phase ui.ScrollPhase) {
 	s.stopRest()
-	s.rest = c.After(npTabSwipeRest, func() { s.reset() })
+	if phase == ui.ScrollNoPhase {
+		s.rest = c.After(npTabSwipeRest, s.reset)
+	}
 }
 
 // swallowGesture consumes the rest of the current trackpad gesture and its
@@ -86,7 +90,7 @@ func (s *npTabSwipeState) swallowGesture(c *ui.Context, ev ui.ScrollEvent) {
 		return
 	}
 	s.axis, s.sumX, s.sumY, s.switched, s.swallowMomentum = npTabSwipeHorizontal, 0, 0, true, false
-	s.armRest(c)
+	s.armRest(c, ev.Phase)
 }
 
 // stepNpTab moves to the tab dir steps from the current one in Now Playing,
@@ -124,18 +128,20 @@ func (a *app) stepNpTab(dir int) bool {
 	return true
 }
 
-// npTabSwipeHorizontal reports whether ev is a horizontal trackpad scroll
-// meant for Now Playing's tab switcher rather than a vertical-only control.
+// npTabSwipeHorizontal lets the lyrics decide whether to show their
+// scrollbar before passing the same event up to npTabSwipe.
 func (a *app) npTabSwipeHorizontal(ev ui.ScrollEvent) bool {
 	if !ev.Precise || ev.Mods != 0 || !a.npShown() {
 		return false
 	}
 	st := &a.more.npTabSwipe
-	if st.axis == npTabSwipeHorizontal || st.switched || st.swallowMomentum && ev.Momentum {
-		return true
-	}
-	if st.axis == npTabSwipeVertical {
-		return false
+	if ev.Phase != ui.ScrollBegan {
+		if st.axis == npTabSwipeHorizontal || st.switched || st.swallowMomentum && ev.Momentum {
+			return true
+		}
+		if st.axis == npTabSwipeVertical {
+			return false
+		}
 	}
 	return abs32(ev.DX) > abs32(ev.DY)*npTabSwipeSlope
 }
@@ -158,9 +164,7 @@ func (a *app) npTabSwipeConsuming(ev ui.ScrollEvent) bool {
 	}
 	switch ev.Phase {
 	case ui.ScrollBegan:
-		if st.switched || st.swallowMomentum {
-			st.reset()
-		}
+		st.reset()
 		return false
 	case ui.ScrollEnded, ui.ScrollCanceled:
 		if st.switched {
@@ -170,7 +174,7 @@ func (a *app) npTabSwipeConsuming(ev ui.ScrollEvent) bool {
 		return false
 	}
 	if st.switched {
-		st.armRest(c)
+		st.armRest(c, ev.Phase)
 		return true
 	}
 	if st.swallowMomentum {
@@ -181,7 +185,8 @@ func (a *app) npTabSwipeConsuming(ev ui.ScrollEvent) bool {
 
 // npTabSwipe switches Now Playing's tabs on a horizontal two-finger
 // trackpad gesture, leaving vertical scrolling, cover flings and the
-// wall's own panning alone.
+// wall's own panning alone. Controls that consume vertical scrolls call
+// it first and take the event either way, so it sees each delta once.
 func (a *app) npTabSwipe(ev ui.ScrollEvent) bool {
 	if !ev.Precise || ev.Mods != 0 {
 		return false
@@ -211,21 +216,20 @@ func (a *app) npTabSwipe(ev ui.ScrollEvent) bool {
 			st.reset()
 		}
 	}
+	st.armRest(c, ev.Phase)
 	if st.axis == npTabSwipeVertical {
-		st.armRest(c)
 		return false
 	}
 	dx, dy := ev.Distance()
 	if dx == 0 && dy == 0 {
 		return st.axis == npTabSwipeHorizontal
 	}
-	st.armRest(c)
 	if st.axis == npTabSwipeNone {
 		st.sumX += dx
 		st.sumY += dy
 		ax, ay := abs32(st.sumX), abs32(st.sumY)
 		if ax+ay < npTabSwipeLock {
-			return ax > ay && dy == 0
+			return ax > ay*npTabSwipeSlope
 		}
 		if ax <= ay*npTabSwipeSlope {
 			st.axis = npTabSwipeVertical

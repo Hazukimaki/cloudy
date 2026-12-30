@@ -12,7 +12,7 @@ import (
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// npSwipeApp opens Now Playing with three songs, lyrics, and calm disabled.
+// npSwipeApp opens Now Playing with thirty songs, lyrics, and calm disabled.
 func npSwipeApp(t *testing.T, w, h float32) (*app, *ui.Tester) {
 	t.Helper()
 	a := newTestApp()
@@ -120,6 +120,58 @@ func TestNowPlayingTrackpadSwipeSwitchesTabs(t *testing.T) {
 		if a.npPane != want.pane {
 			t.Fatalf("episode swipe right: pane %d, want %d (%s)", a.npPane, want.pane, want.label)
 		}
+	}
+}
+
+// Pausing without lifting used to let a single swipe switch tabs twice.
+func TestNowPlayingTrackpadPause(t *testing.T) {
+	a, tt := npSwipeApp(t, 1200, 800)
+	at := ui.Point{X: 820, Y: 140}
+	move := func(phase ui.ScrollPhase) {
+		tt.SendScroll(at, ui.ScrollEvent{DX: 90, Precise: true, Phase: phase})
+		tt.Frame()
+	}
+	move(ui.ScrollBegan)
+	tt.Advance(250 * time.Millisecond)
+	move(ui.ScrollMoved)
+	if a.npPane != paneStage {
+		t.Fatalf("paused swipe reached pane %d, want stage", a.npPane)
+	}
+	tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+
+	// Without phases a pause is still the only indication of a new swipe.
+	move(ui.ScrollNoPhase)
+	move(ui.ScrollNoPhase)
+	if a.npPane != paneAnalysis {
+		t.Fatalf("unphased swipe reached pane %d, want analysis", a.npPane)
+	}
+	tt.Advance(250 * time.Millisecond)
+	move(ui.ScrollNoPhase)
+	if a.npPane != paneQueue {
+		t.Fatalf("next unphased swipe reached pane %d, want queue", a.npPane)
+	}
+}
+
+// Sideways drift while adjusting the volume used to switch tabs as well.
+func TestNowPlayingTrackpadVolumeAxis(t *testing.T) {
+	a, tt := npSwipeApp(t, 1200, 800)
+	a.volume = 0.5
+	r := find(t, tt, "静音")
+	at := ui.Point{X: r.X + r.W + 40, Y: r.Y + r.H/2}
+	tt.SendScroll(at, ui.ScrollEvent{DX: 2, DY: 20, Precise: true, Phase: ui.ScrollBegan})
+	for range 6 {
+		tt.SendScroll(at, ui.ScrollEvent{DX: 30, DY: 10, Precise: true, Phase: ui.ScrollMoved})
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+	tt.Frame()
+	if a.npPane != paneLyrics || a.volume >= 0.5 {
+		t.Fatalf("vertical gesture reached pane %d, volume %v", a.npPane, a.volume)
+	}
+	volume := a.volume
+	swipeTrackpad(tt, at, 160, 10, 5, 100)
+	if a.npPane != paneStage || a.volume != volume {
+		t.Fatalf("horizontal gesture reached pane %d, volume %v, want stage and %v", a.npPane, a.volume, volume)
 	}
 }
 
@@ -256,6 +308,57 @@ func TestWallFreePanRegionAnd2DScroll(t *testing.T) {
 	}
 }
 
+// DirectManipulation used to miss the wall and pan the wrong distance at non-default zoom.
+func TestWallFreePanZoom(t *testing.T) {
+	a, tt := wallApp(t, 300, 150)
+	for _, zoom := range []float64{1.5, 0.8} {
+		a.settings.UIZoom = zoom
+		a.redraw()
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		r := a.wallState.freeRect
+		top, bottom := float64(r.Y)*zoom, float64(r.Y+r.H)*zoom
+		if a.wallFreePanAt(600, top-10) || !a.wallFreePanAt(600, top+10) ||
+			!a.wallFreePanAt(600, bottom-10) || a.wallFreePanAt(600, bottom+10) {
+			t.Fatalf("zoom %v: expected wall between %v and %v window DIPs", zoom, top, bottom)
+		}
+		a.npComments = true
+		left := float64(r.W-npDrawerWidth(r.W)-16) * zoom
+		if !a.wallFreePanAt(left-10, top+10) || a.wallFreePanAt(left+10, top+10) {
+			t.Fatalf("zoom %v: expected comment drawer to start at %v", zoom, left)
+		}
+		a.npComments = false
+		before := a.wallState.pan
+		a.wallState.freePan(30*float32(zoom), 20*float32(zoom))
+		if delta := subPoint(before, a.wallState.pan); delta != (ui.Point{X: 30, Y: 20}) {
+			t.Fatalf("zoom %v: pan in content DIPs = %v", zoom, delta)
+		}
+	}
+}
+
+// An effects dialog used to pass new contacts and ongoing inertia to the wall behind it.
+func TestWallFreePanDialog(t *testing.T) {
+	a, tt := wallApp(t, 300, 150)
+	a.openEffects()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.dialogsUp == 0 || a.wallFreePanAt(600, 450) {
+		t.Fatal("effects dialog did not block wall input")
+	}
+	before := a.wallState.pan
+	a.wallState.freePan(30, 20)
+	if a.wallState.pan != before {
+		t.Fatal("wall kept panning behind the effects dialog")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.wallFreePanAt(600, 450) {
+		t.Fatal("wall stayed blocked after closing the effects dialog")
+	}
+}
+
 // The remaining movement and momentum of a tab-switch swipe do not fling a
 // newly mounted cover or pan a newly mounted cover wall under the pointer.
 func TestNowPlayingTrackpadSwipeTailDoesNotTriggerNewPaneCoverOrWall(t *testing.T) {
@@ -278,7 +381,8 @@ func TestNowPlayingTrackpadSwipeTailDoesNotTriggerNewPaneCoverOrWall(t *testing.
 	if a.npPane != paneLyrics {
 		t.Fatalf("stage swipe right: pane %d, want %d", a.npPane, paneLyrics)
 	}
-	// Now lyrics' album cover is directly under coverCenter; send heavy tail + momentum.
+	// Rest the fingers over the newly mounted cover without lifting them.
+	tt.Advance(250 * time.Millisecond)
 	for range 6 {
 		tt.SendScroll(coverCenter, ui.ScrollEvent{DX: -55, Precise: true, Phase: ui.ScrollMoved})
 		tt.Advance(16 * time.Millisecond)
@@ -319,6 +423,7 @@ func TestNowPlayingTrackpadSwipeTailDoesNotTriggerNewPaneCoverOrWall(t *testing.
 		t.Fatalf("queue swipe left: pane %d, want %d", a.npPane, paneWall)
 	}
 	panBefore := a.wallState.pan
+	tt.Advance(250 * time.Millisecond)
 	for range 5 {
 		tt.SendScroll(wallAt, ui.ScrollEvent{DX: 50, Precise: true, Phase: ui.ScrollMoved})
 		tt.Advance(16 * time.Millisecond)
@@ -393,22 +498,6 @@ func TestNowPlayingTrackpadSwipeIgnoresVerticalWheelCommentsAndCalm(t *testing.T
 	a.npComments = false
 	a.redraw()
 	tt.Frame()
-
-	// Horizontal swipe over the volume bar switches tabs without changing volume.
-	a.volume = 0.5
-	if muteRect, ok := tt.Find("静音"); ok {
-		volAt := ui.Point{X: muteRect.X + muteRect.W + 40, Y: muteRect.Y + muteRect.H/2}
-		swipeTrackpad(tt, volAt, 160, 0, 5, 100)
-		if a.npPane != paneStage {
-			t.Fatalf("horizontal swipe over volume bar left pane %d, want %d", a.npPane, paneStage)
-		}
-		if a.volume != 0.5 {
-			t.Errorf("horizontal swipe over volume bar changed volume to %v", a.volume)
-		}
-		a.choosePane(paneLyrics)
-		a.redraw()
-		tt.Frame()
-	}
 
 	// While Now Playing is calm, the first scroll wakes it instead of switching tabs.
 	prevCursor := npCursor

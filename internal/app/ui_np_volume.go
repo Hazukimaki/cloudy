@@ -38,8 +38,8 @@ func (a *app) npVolume(size float32, color, track, digits s.Color) {
 	moved := newFlash()
 	ui.Row().Style(s.Width(width), s.Gap(gap), s.Align(s.Center), s.AlignSelf(s.Center)).
 		OnScroll(func(ev ui.ScrollEvent) bool {
-			if a.npTabSwipeHorizontal(ev) {
-				return false
+			if a.npTabSwipe(ev) {
+				return true
 			}
 			moved.touch()
 			return a.scrollVolume(ev)

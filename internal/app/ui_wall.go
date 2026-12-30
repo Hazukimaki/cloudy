@@ -39,8 +39,8 @@ type wallState struct {
 	track music.TrackKey
 	find  wallFind
 	// freeRect is the visible cover-wall region (between the song header
-	// and the bottom bar), in window DIPs, for unrailed 2D trackpad panning,
-	// and freePan applies a free 2D delta directly on the main thread.
+	// and the bottom bar) in content DIPs. DirectManipulation supplies
+	// positions and deltas in window DIPs, before MyGo's content zoom.
 	freeRect ui.Rect
 	freePan  func(dx, dy float32)
 }
@@ -135,14 +135,15 @@ func (a *app) wallFreePanAt(x, y float64) bool {
 	if !a.npShown() || a.npPane != paneWall || a.wallState.freePan == nil {
 		return false
 	}
-	if a.menu.open || a.more.queue.open || a.settingsView.open || a.npScrub.held || a.more.npCalm.calm {
+	if a.dialogsUp > 0 || a.menu.open || a.more.queue.open || a.settingsView.open || a.npScrub.held || a.more.npCalm.calm {
 		return false
 	}
 	r := a.wallState.freeRect
 	if r.W <= 0 || r.H <= 0 {
 		return false
 	}
-	fx, fy := float32(x), float32(y)
+	z := a.uiZoom()
+	fx, fy := float32(x)/z, float32(y)/z
 	if fx < r.X || fx >= r.X+r.W || fy < r.Y || fy >= r.Y+r.H {
 		return false
 	}
@@ -352,8 +353,12 @@ func (a *app) wall(y, w, h func() float32, top, foot, frost float32) {
 		ws.pan = subPoint(l.clamp(ui.Point{X: at.X - dx, Y: at.Y - dy}), ws.shown)
 	}
 	ws.freePan = func(dx, dy float32) {
+		if a.dialogsUp > 0 { // A dialog may have opened during inertia.
+			return
+		}
 		a.more.npTabSwipe.reset()
-		panBy(dx, dy)
+		z := a.uiZoom()
+		panBy(dx/z, dy/z)
 		a.redraw()
 	}
 	ui.OnCleanup(func() { ws.freePan = nil })
