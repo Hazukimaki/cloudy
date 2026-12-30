@@ -317,7 +317,7 @@ func (a *app) homeDeck() {
 		return l
 	}, func(l deckList) {
 		if l.n > 0 {
-			a.deckCalendar(slices.Clone(l.pages[:l.n]))
+			a.homeDeckView(slices.Clone(l.pages[:l.n]))
 		}
 	})
 }

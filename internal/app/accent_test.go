@@ -75,6 +75,7 @@ func TestSidebarDropsCover(t *testing.T) {
 // accentHome is a home page with something on it, for the frames below.
 func accentHome(a *app) {
 	a.settings = defaultSettings()
+	a.settings.DeckStyle = deckStyleCalendar
 	a.daily = []music.Track{
 		fixtureTrack(1, music.Track{Name: "第一首", Duration: 180000, Album: music.Album{Name: "专辑一"}}),
 		fixtureTrack(2, music.Track{Name: "第二首", Duration: 240000, Album: music.Album{Name: "专辑二"}}),

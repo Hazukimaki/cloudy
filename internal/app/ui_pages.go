@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,10 +83,7 @@ func (a *app) homePage() {
 			a.centered(func() string { return a.homeErr }, a.loadHome)
 		default:
 			a.pageScroller(pagePad, 48, func() {
-				a.heading(a.hello, func() string {
-					now := time.Now()
-					return fmt.Sprintf("%d月%d日 %s", now.Month(), now.Day(), weekday(now))
-				})
+				a.homeHeading(kind == shown)
 				if kind == loading {
 					a.homeSkeleton(a.pageShimmer())
 					return

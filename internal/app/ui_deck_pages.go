@@ -751,7 +751,12 @@ func (a *app) deckManager(ink paneInk) {
 		})
 	}
 	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Text("已添加 · 拖动调整顺序，从上到下就是台历的页序").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted), s.Margin(10, 0, 4, 4))
+		ui.Text(now(func() string {
+			if a.deckIsCards() {
+				return "已添加 · 拖动调整顺序，从左到右就是卡片的顺序"
+			}
+			return "已添加 · 拖动调整顺序，从上到下就是台历的页序"
+		})).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ink.muted), s.Margin(10, 0, 4, 4))
 		// One box for both lists, its height easing as a page goes from
 		// one to the other, and the pane's with it.
 		height := eased(func() float32 {
@@ -814,6 +819,7 @@ func (a *app) deckSummary() string {
 // it holds, whose button opens a drawer under it to change that.
 func (a *app) deckSettings(k *settingsKit) {
 	k.group("首页", func() {
+		a.deckStyleRow(k)
 		open := func() bool { return a.deckDrawer }
 		settingsBy(k, a.deckSummary, func(k *settingsKit) {
 			k.opens("deck-manage", managing(open, "台历内容"), "台历内容", a.deckSummary(), open, func() { a.deckDrawer = !a.deckDrawer })
@@ -837,9 +843,18 @@ func (a *app) deckSettings(k *settingsKit) {
 func (a *app) deckEditPane(from ui.Element) {
 	d := &a.deck
 	l := here()
+	cards := a.deckIsCards()
+	title := "编辑台历"
+	if cards {
+		title = "编辑首页卡片"
+	}
 	a.growing("deck-edit", func() bool { return d.editing }, growOpen, func(g *grown) {
 		if at := from.Bounds(); at.W > 0 {
-			g.from, g.radius, g.use = at, 8, true
+			rad := float32(8)
+			if cards {
+				rad = 14
+			}
+			g.from, g.radius, g.use = at, rad, true
 		}
 		ink := a.inkOn(false)
 		ui.Overlay(func() {
@@ -854,7 +869,18 @@ func (a *app) deckEditPane(from ui.Element) {
 				if h <= 0 {
 					h = 400
 				}
-				top, _ := a.insets()
+				top, bottom := a.insets()
+				if cards {
+					right := max(w+12, r.X+r.W)
+					y := r.Y + r.H + 8
+					if winH := a.wc.Size().Get().Height; winH > 0 {
+						maxY := winH - bottom - h - 12
+						if y > maxY {
+							y = max(top+8, maxY)
+						}
+					}
+					return ui.Rect{X: right - w, Y: y, W: w}
+				}
 				// Its right edge a little inside the calendar's, left of the
 				// bookmarks that stand out past it; its foot on the
 				// bookmark's, or lower where the window is short.
@@ -862,9 +888,9 @@ func (a *app) deckEditPane(from ui.Element) {
 				return ui.Rect{X: right - w, Y: max(top+8, r.Y+r.H-h), W: w}
 			}
 			shape := a.growPane(g, growSpec{full: full, guess: 400, radius: 20}, func(panel ui.Element) {
-				panel.Style(s.Padding(10, 8, 12, 8), s.TextColor(ink.text)).Label("编辑台历")
+				panel.Style(s.Padding(10, 8, 12, 8), s.TextColor(ink.text)).Label(title)
 				ui.Row().Style(s.PaddingX(10), s.Height(30), s.Align(s.Center)).Children(func() {
-					ui.Text("编辑台历").Style(s.FontSize(15), s.FontWeight(700), s.Grow(1))
+					ui.Text(title).Style(s.FontSize(15), s.FontWeight(700), s.Grow(1))
 					iconButton(iconX, 12, ink.muted, "关闭").Style(square(26)).OnClick(func() { d.editing = false })
 				})
 				ui.Box().Style(s.PaddingX(8)).Children(func() { a.deckManager(ink) })

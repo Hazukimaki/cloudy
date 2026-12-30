@@ -403,7 +403,10 @@ func (a *app) settingsHomePage(k *settingsKit) {
 			})
 		})
 	}
-	k.group("侧边栏", func() {
+	k.group("首页与侧边栏", func() {
+		if !k.probe && !k.searching && accountExtensions().Discover != nil {
+			a.deckStyleRow(k)
+		}
 		if k.probe || k.searching {
 			a.sideSettings(k)
 		}
