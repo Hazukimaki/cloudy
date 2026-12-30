@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +18,18 @@ import (
 // moreToCome is all a release says of other sources.
 const moreToCome = "更多音源，敬请期待"
 
-// runsVersion has the app be version for the test.
+// runsVersion has the app be version for the test, with upstream's release
+// plugin-hiding policy active.
 func runsVersion(t *testing.T, version string) {
 	t.Helper()
 	was := appVersion
+	wasAlways := alwaysShowPlugins
 	appVersion = func() string { return version }
-	t.Cleanup(func() { appVersion = was })
+	alwaysShowPlugins = false
+	t.Cleanup(func() {
+		appVersion = was
+		alwaysShowPlugins = wasAlways
+	})
 }
 
 // bundledApp is an app with the NetEase plugin Cloudy carries, and nobody
@@ -179,5 +187,62 @@ func TestReleaseWithAnotherPlugin(t *testing.T) {
 	loadPlugin(t, a, `{"id":"kuwo","name":"酷我","version":"0.1.0"}`, matchScript+accountScript)
 	if !a.showsPlugins() {
 		t.Fatal("the other plugin cannot be reached")
+	}
+}
+
+// Fork release builds keep the plugin manager, install links, and login source
+// picker available alongside the bundled NetEase plugin.
+func TestForkReleaseShowsPlugins(t *testing.T) {
+	was := appVersion
+	appVersion = func() string { return "1.5.10-rev.4" }
+	t.Cleanup(func() { appVersion = was })
+
+	a := bundledApp(t)
+	if !a.showsPlugins() {
+		t.Fatal("fork release hides plugins")
+	}
+	tt := ui.NewTester(a.view, 1200, 1400)
+	defer tt.Close()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settle(tt)
+
+	a.openSettings()
+	settle(tt)
+	if _, ok := tt.Find("设置分类：插件"); !ok {
+		t.Fatal("settings hides 插件 category on fork release")
+	}
+
+	a.settingsView.open = false
+	a.login.open, a.login.pick = true, music.NetEase
+	a.redraw()
+	settle(tt)
+	if !tt.HasText("添加插件…") {
+		t.Errorf("login window hides 添加插件…: %q", tt.Texts())
+	}
+	a.login.open = false
+
+	// Removing NetEase after it was seen stays removed on restart, while a
+	// fresh profile still installs the bundled NetEase plugin automatically.
+	freshDir := t.TempDir()
+	seen, err := settleNetEase(freshDir, testPluginSecrets{}, false, false)
+	if err != nil || !seen {
+		t.Fatalf("fresh settleNetEase: seen=%v err=%v", seen, err)
+	}
+	removedDir := t.TempDir()
+	if _, err := settleNetEase(removedDir, testPluginSecrets{}, true, true); err != nil {
+		t.Fatalf("removed settleNetEase: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(removedDir, music.NetEase)); !os.IsNotExist(err) {
+		t.Fatal("removed NetEase plugin was reinstalled when plugins are enabled")
+	}
+
+	// Missing-source copy reports the plugin state rather than the generic
+	// release-mode fallback.
+	prevStates := sourceStates.Load()
+	t.Cleanup(func() { sourceStates.Store(prevStates) })
+	a.settings.SourceStates = map[string]string{music.NetEase: string(stateOff)}
+	a.publishSourceStates()
+	if why := music.WhyMissing(music.NetEase); why != "它的插件已停用" {
+		t.Errorf("WhyMissing(netease) = %q, want 它的插件已停用", why)
 	}
 }
