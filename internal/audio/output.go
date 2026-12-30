@@ -152,6 +152,7 @@ func run() {
 		lat := outputLatency()
 		var dev device
 		n, err := 0, failure
+		_, asked := wanted()
 		if brief < 2 {
 			dev, n, err = openOutput(lat.ahead())
 		} else {
@@ -177,6 +178,11 @@ func run() {
 			}
 			setOutput(rate, hold)
 			setOpenFormat(f, true)
+			// Asked for another rate as it opened, SetRate found nothing
+			// open to open again.
+			if _, now := wanted(); f.Exclusive && now != asked && now != f.Rate && !rateRefused(now) {
+				outputMoved()
+			}
 		}
 		buf := make([]float32, n*channels)
 		idle := time.Duration(0)
