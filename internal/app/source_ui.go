@@ -18,13 +18,21 @@ func installedSource(id string) bool {
 	return err == nil
 }
 
+// alwaysShowPlugins keeps the plugin manager, plugin install links, and
+// multi-source UI available on release builds of this fork. Tests that cover
+// upstream's release-hiding behavior set it to false temporarily.
+var alwaysShowPlugins = true
+
+// hidesPlugins reports whether version hides plugins and other sources.
+func hidesPlugins(version string) bool {
+	return !alwaysShowPlugins && isRelease(version)
+}
+
 // showsPlugins reports whether the app speaks of plugins and of other
-// sources. A release does not: NetEase, which it carries, is all it has, and
-// more are to come. The previews do, for who makes and tries plugins, and so
-// does a release with another plugin installed, for it to be turned off or
-// removed.
+// sources. Upstream releases hide them when only NetEase is installed; this
+// fork keeps plugins visible via alwaysShowPlugins.
 func (a *app) showsPlugins() bool {
-	if !isRelease(appVersion()) {
+	if !hidesPlugins(appVersion()) {
 		return true
 	}
 	for id, p := range a.plugins.installed {
@@ -111,7 +119,7 @@ func (a *app) addSourceButton() {
 }
 
 func accountSourceName() string {
-	if !installedSource(accountSource()) && !isRelease(appVersion()) {
+	if !installedSource(accountSource()) && !hidesPlugins(appVersion()) {
 		return "音源"
 	}
 	return sourceName(accountSource())

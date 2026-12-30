@@ -56,7 +56,7 @@ var fetchNetEase = func(dir string) (*plugin.Pending, error) { return bundledNet
 // removed by the listener and stays away, except in a release with no other
 // plugin.
 func settleNetEase(dir string, secrets plugin.Secrets, seen, offered bool) (bool, error) {
-	if isRelease(appVersion()) && !otherPlugins(dir) {
+	if hidesPlugins(appVersion()) && !otherPlugins(dir) {
 		seen, offered = false, false
 	}
 	if !seen && offered {
