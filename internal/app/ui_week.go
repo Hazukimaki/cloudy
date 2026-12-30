@@ -112,6 +112,16 @@ func devicesLine(r *weekReport) string {
 
 // The calendar's page.
 
+// openDeckWeek opens the report shown on the home page, including last
+// week's when this week has no plays yet.
+func (a *app) openDeckWeek(r *weekReport, current bool) {
+	a.week = weekState{tab: weekTabNow}
+	if !current {
+		a.week = weekState{tab: weekTabPast, pick: r.start.Unix()}
+	}
+	a.open(route{page: pageWeek})
+}
+
 // weekSheet is 听歌周报's page of the calendar: how long the listener
 // listened this week, how many songs and whose most, how they split
 // between phones and computers, a button that plays the week's songs; the
@@ -140,11 +150,7 @@ func (a *app) weekSheet(back func() bool) {
 		}
 		cover := r.songs[0].Track.Album.ImageURL
 		a.deckSheet(deckWeek, back, func() string { return cover }, func() {
-			a.week = weekState{tab: weekTabNow}
-			if !current {
-				a.week = weekState{tab: weekTabPast, pick: r.start.Unix()}
-			}
-			a.open(route{page: pageWeek})
+			a.openDeckWeek(r, current)
 		}, func() {
 			deckLabel(iconHistory, label)
 			deckTitle(now(func() string {
