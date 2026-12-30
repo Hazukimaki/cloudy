@@ -895,13 +895,14 @@ func (a *app) deckEditPane(from ui.Element) {
 				})
 				ui.Box().Style(s.PaddingX(8)).Children(func() { a.deckManager(ink) })
 			})
-			shut := func() {
+			// Only an outside press can also click the trigger. Escape
+			// leaves the editor ready to reopen immediately.
+			shape.OnPressOutside(func() {
 				if g.open() {
 					d.editing = false
 					a.growShut("deck-edit")
 				}
-			}
-			shape.OnPressOutside(shut).OverlayShortcut(0, ui.KeyEscape, shut)
+			}).OverlayShortcut(0, ui.KeyEscape, func() { d.editing = false })
 		})
 	})
 }

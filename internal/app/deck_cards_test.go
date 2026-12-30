@@ -127,6 +127,152 @@ func TestDeckCardsEditPopover(t *testing.T) {
 	}
 }
 
+// Removing the only card with data used to take the editor away with it.
+func TestDeckCardsRestoreLastVisible(t *testing.T) {
+	a := deckCardsTestApp()
+	withPlays(a)
+	a.settings.DeckOff = []string{"fm", "radar", "style"}
+	tt := ui.NewTester(a.view, 1080, 720)
+	defer tt.Close()
+	if err := chooseItem(tt, "编辑首页卡片", "删除 每日推荐"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if len(a.deckPages()) != 0 || !a.deck.editing {
+		t.Fatal("expected an empty deck with the editor still open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if a.deck.editing {
+		t.Fatal("the editor disappeared without handling Escape")
+	}
+	if err := chooseItem(tt, "编辑首页卡片", "添加 每日推荐"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.deckPages(), deckDaily) {
+		t.Fatal("could not restore the daily card")
+	}
+}
+
+// Pausing and resuming on the radar card used to restart the first song.
+func TestDeckCardsRadarPause(t *testing.T) {
+	a := deckCardsTestApp()
+	tracks := []music.Track{missing(t, -11), missing(t, -22)}
+	ref := accountRef(radars[0].id)
+	a.playlists[ref] = &music.Playlist{ID: ref.ID, Tracks: tracks}
+	a.pl.PlayQueue(tracks, 1)
+	tt := ui.NewTester(a.view, 1280, 780)
+	defer tt.Close()
+	settle(tt)
+	card, ok := tt.Find("私人雷达")
+	if !ok {
+		t.Fatal("no radar card")
+	}
+	// Its transport is at the bottom right of the square artwork.
+	p := ui.Point{X: card.X + card.W - 28, Y: card.Y + card.W - 28}
+	tt.MoveTo(p)
+	for _, playing := range []bool{false, true} {
+		settle(tt)
+		tt.ClickAt(p)
+		if a.pl.Playing() != playing || playsNow(a) != -22 {
+			t.Fatalf("playing=%v, song=%d, want playing=%v on the second song", a.pl.Playing(), playsNow(a), playing)
+		}
+	}
+}
+
+// The weekly card follows ledger and service updates, and opens the week it shows.
+func TestDeckCardsWeek(t *testing.T) {
+	start := weekStartOf(time.Now())
+	past := start.AddDate(0, 0, -7)
+	for _, current := range []bool{false, true} {
+		a := deckCardsTestApp()
+		withPlays(a, playAt(song(1, "last week"), past, 120, ""))
+		a.listen.syncing = true
+		a.week = weekState{tab: weekTabAll}
+		tt := ui.NewTester(a.view, 1280, 780)
+		defer tt.Close()
+		settle(tt)
+		want := weekState{tab: weekTabPast, pick: past.Unix()}
+		if !tt.HasText(weekLength(120)) || !tt.HasText("上周听歌") {
+			t.Fatal("missing last week's listening time")
+		}
+		if current {
+			want = weekState{tab: weekTabNow}
+			a.listen.plays = append(a.listen.plays, playAt(song(2, "this week"), start, 180, "phone"))
+			a.listen.gen++
+			a.listen.netLoading = true
+			a.redraw()
+			settle(tt)
+			if !tt.HasText(weekLength(180)) || !tt.HasText("本周听歌") {
+				t.Fatal("the first play of the week did not replace last week's total")
+			}
+			a.gotNetWeek(start, [7]int{12}, true, nil)
+			a.redraw()
+			settle(tt)
+			if !tt.HasText(weekLength(720)) {
+				t.Fatal("the card did not update when the service answered")
+			}
+		}
+		if err := tt.Click("听歌周报"); err != nil {
+			t.Fatal(err)
+		}
+		if a.route.page != pageWeek || a.week != want {
+			t.Fatalf("opened page %v, week %+v, want weekly report %+v", a.route.page, a.week, want)
+		}
+	}
+}
+
+// The weekly card used the ledger's stale unavailability even after a recheck.
+func TestDeckCardsWeekPrivileges(t *testing.T) {
+	a := deckCardsTestApp()
+	first := missing(t, -1)
+	other := fixtureTrack(302, music.Track{Unavailable: true})
+	now := time.Now()
+	withPlays(a, playAt(first, now, 120, ""), playAt(first, now, 120, ""), playAt(other, now, 60, ""))
+	a.privKnown = map[music.Ref]playbackHint{other.Ref(): {}}
+	a.flatDeckItemOf(deckWeek).play()
+	q := a.pl.Queue()
+	if len(q) != 2 || q[1].Ref() != other.Ref() || q[1].Unavailable {
+		t.Fatal("the queue did not include the newly playable song as available")
+	}
+}
+
+// Disabling motion stops a turning record without taking away the style picker.
+func TestDeckCardsReducedMotion(t *testing.T) {
+	a := deckCardsTestApp()
+	a.style.cats = []music.StyleCategory{a.style.songs.Picked}
+	tt := ui.NewTester(a.view, 1280, 780)
+	defer tt.Close()
+	for _, level := range []string{"full", "lite", "off", "system"} {
+		a.settings.Motion = level
+		tt.SetReduceMotion(level == "system")
+		a.redraw()
+		settle(tt)
+		r, ok := tt.Find("每日推荐")
+		if !ok {
+			t.Fatal("no daily card")
+		}
+		tt.MoveTo(r.Center())
+		settle(tt)
+		if (a.dailySpin.speed > 0) != (level == "full") {
+			t.Fatalf("motion %s, record speed %v", level, a.dailySpin.speed)
+		}
+		tt.MoveTo(ui.Point{})
+	}
+	r, ok := tt.Find("风格推荐")
+	if !ok {
+		t.Fatal("no style card")
+	}
+	tt.MoveTo(r.Center())
+	settle(tt)
+	if err := tt.Click("换风格"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.style.open {
+		t.Fatal("reduced motion prevented changing styles")
+	}
+}
+
 // Settings defaults to cards for new or upgraded profiles and persists switching
 // back to the flip calendar.
 func TestDeckStyleSettingPersistence(t *testing.T) {

@@ -28,7 +28,7 @@ func (a *app) deckIsCards() bool {
 func (a *app) homeDeckView(pages []deckPage) {
 	by(a.deckIsCards, func(cards bool) {
 		if cards {
-			a.deckRichCards(slices.Clone(pages))
+			by(func() int { return a.motion }, func(int) { a.deckRichCards(pages) })
 			return
 		}
 		a.deckCalendar(slices.Clone(pages))
@@ -66,7 +66,11 @@ func (a *app) homeHeading(ready bool) {
 			})).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pal.muted), s.LetterSpacing(0.4))
 			ui.Text(now(a.hello)).Style(s.FontSize(30), s.FontWeight(700), s.LetterSpacing(-0.6))
 		})
-		when(func() bool { return ready && a.deckIsCards() && len(a.deckPages()) > 0 }, a.deckCardsEditButton)
+		// A hidden card can be the only one with data. Keep the editor
+		// reachable so the listener can put it back.
+		when(func() bool {
+			return ready && a.deckIsCards() && (a.deck.editing || slices.ContainsFunc(deckAll, a.deckHas))
+		}, a.deckCardsEditButton)
 	})
 }
 
@@ -130,7 +134,7 @@ func (a *app) flatDeckItemOf(pg deckPage) flatDeckItem {
 				if len(a.daily) == 0 {
 					return "每天 6:00 更新"
 				}
-				return fmt.Sprintf("今日 %d 首 · %s", len(a.daily), dailyArtists(a.daily))
+				return dailyArtists(a.daily)
 			},
 			cover: func() string { return a.deckCover(deckDaily) },
 			playing: func() bool {
@@ -176,6 +180,10 @@ func (a *app) flatDeckItemOf(pg deckPage) flatDeckItem {
 		}
 	case deckRadar:
 		r := radars[0]
+		ours := func() bool {
+			pl := a.playlists[accountRef(r.id)]
+			return pl != nil && a.queueIs(pl.Tracks)
+		}
 		return flatDeckItem{
 			pg:    pg,
 			title: just("私人雷达"),
@@ -185,15 +193,16 @@ func (a *app) flatDeckItemOf(pg deckPage) flatDeckItem {
 				}
 				return "根据听歌口味每天更新"
 			},
-			cover: func() string { return a.radarCover(r) },
-			playing: func() bool {
-				if pl := a.playlists[accountRef(r.id)]; pl != nil && len(pl.Tracks) > 0 {
-					return a.queueIs(pl.Tracks) && a.pl.Playing()
+			cover:   func() string { return a.radarCover(r) },
+			playing: func() bool { return ours() && a.pl.Playing() },
+			open:    func() { a.open(route{page: pagePlaylist, ref: accountRef(r.id)}) },
+			play: func() {
+				if ours() {
+					a.pl.TogglePlay()
+					return
 				}
-				return false
+				a.loadPlaylist(accountRef(r.id), true)
 			},
-			open: func() { a.open(route{page: pagePlaylist, ref: accountRef(r.id)}) },
-			play: func() { a.loadPlaylist(accountRef(r.id), true) },
 		}
 	case deckFM:
 		return flatDeckItem{
@@ -226,49 +235,48 @@ func (a *app) flatDeckItemOf(pg deckPage) flatDeckItem {
 			pg:    pg,
 			title: just("听歌周报"),
 			sub: func() string {
-				r, _ := a.deckWeekReport(time.Now())
-				if len(r.songs) == 0 {
-					return "最近 7 天常听"
-				}
-				return "本周常听 " + strconv.Itoa(len(r.songs)) + " 首"
+				r, current := a.deckWeekReport(time.Now())
+				return pick2(current, "本周", "上周") + "常听 " + strconv.Itoa(len(r.songs)) + " 首"
 			},
 			cover: func() string { return a.deckCover(deckWeek) },
 			playing: func() bool {
 				r, _ := a.deckWeekReport(time.Now())
-				if len(r.songs) == 0 {
-					return false
-				}
-				tracks := make([]music.Track, len(r.songs))
-				for i, s := range r.songs {
-					tracks[i] = s.Track
-				}
-				return a.queueIs(tracks) && a.pl.Playing()
+				return a.queueIs(a.weekTracks(r)) && a.pl.Playing()
 			},
-			open: func() { a.open(route{page: pageRecent}) },
+			open: func() { a.openDeckWeek(a.deckWeekReport(time.Now())) },
 			play: func() {
 				r, _ := a.deckWeekReport(time.Now())
-				if len(r.songs) == 0 {
-					return
-				}
-				tracks := make([]music.Track, len(r.songs))
-				for i, s := range r.songs {
-					tracks[i] = s.Track
-				}
+				tracks := a.ledgerTracks(a.weekTracks(r))
 				if a.queueIs(tracks) {
 					a.pl.TogglePlay()
 					return
 				}
-				a.playList(tracks, false)
+				if len(tracks) > 0 {
+					a.playList(tracks, false)
+				}
 			},
 		}
 	}
+}
+
+// deckReveal keeps the same controls available at every motion level.
+func (a *app) deckReveal(show func() bool, hidden, shown s.Attr) s.Attr {
+	opacity := s.Of(s.Opacity(0), s.When(show, s.Opacity(1)))
+	switch a.motion {
+	case motionOff:
+		return opacity
+	case motionLite:
+		return s.Of(opacity, ui.Animate(&ui.Transition{Opacity: true, Animation: motionFade}))
+	}
+	return s.Of(opacity, hidden, s.When(show, shown),
+		ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: motionPress}))
 }
 
 // flatDeckPlayCircle renders a circular play/pause button that reveals on
 // hover or stays visible while the item is actively playing.
 func (a *app) flatDeckPlayCircle(shown, playing func() bool, size float32, onPlay func()) ui.Element {
 	scale := size / 38
-	visible := func() bool { return shown() || playing() }
+	visible := now(func() bool { return shown() || playing() })
 	b := ui.ButtonBase().Label(now(func() string {
 		if playing() {
 			return "暂停"
@@ -278,11 +286,11 @@ func (a *app) flatDeckPlayCircle(shown, playing func() bool, size float32, onPla
 		square(size), s.Radius(999), centered, s.TextColor(white),
 		s.Shadow(s.BoxShadow{Y: 4 * scale, Blur: 12 * scale, Color: s.RGBA(0, 0, 0, 0.3)}),
 		s.Background(pal.accent),
-		s.Opacity(0), s.Scale(0.84),
-		s.When(visible, s.Opacity(1), s.Scale(1)),
-		s.Hover(s.Opacity(1), s.Scale(1.08)),
-		ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Snappy}),
+		a.deckReveal(visible, s.Scale(0.84), s.Scale(1)),
 	).OnClick(onPlay)
+	if a.motion == motionFull {
+		b.Style(s.Hover(s.Opacity(1), s.Scale(1.08)))
+	}
 	return b.Children(func() {
 		by(playing, func(on bool) {
 			if on {
@@ -334,6 +342,9 @@ func (a *app) deckShades(cover func() string) (art func() *artwork, deep, rich, 
 		return nil
 	})
 	fade := ui.Animation{Duration: 600 * time.Millisecond}
+	if a.motion == motionOff {
+		fade.Duration = time.Nanosecond
+	}
 	shade := func(i int) *ui.AnimatedColor {
 		return inkTo(func() s.Color {
 			var three [3]s.Color
@@ -372,20 +383,18 @@ func (a *app) deckRichCards(pages []deckPage) {
 }
 
 func (a *app) deckRichCard(pg deckPage, compact func() bool) {
-	c := ui.Current()
 	it := a.flatDeckItemOf(pg)
 	card := ui.ButtonBase().Style(s.Direction(s.Vertical), s.Gap(10), s.Align(s.Stretch), s.Justify(s.Start)).FocusRing(false).Label(it.title())
 	a.cardIn(card)
 	hovered := a.hoverOr(card)
-	still := func() bool { return c.Preferences().ReduceMotion }
-	active := func() bool { return hovered() && !still() }
+	active := func() bool { return a.motion == motionFull && hovered() }
 	art, deep, rich, glow := a.deckShades(it.cover)
-	lift := easedOn(hovered, ui.Snappy)
+	lift := easedOn(active, ui.Snappy)
 	sweep := a.deckSweep(active)
 
 	var box ui.Element
 	card.Children(func() {
-		box = a.cardArt(card, hovered, -5, func() {
+		box = a.cardArt(card, active, -5, func() {
 			bg := ui.Box().Style(fills, s.Radius(14), s.TextColor(white)).PassThrough(true)
 			bg.Draw(func(p *ui.Painter, r ui.Rect) {
 				drawDeckSurface(p, r, 14, backdrop(art()), deep.Get(), rich.Get(), glow.Get(), pg != deckWeek, r.X+r.W*0.58, lift.Get(), sweep.Get())
@@ -404,15 +413,15 @@ func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 			stage.Children(func() {
 				switch pg {
 				case deckDaily:
-					a.richDailyVisual(hovered, still, compact)
+					a.richDailyVisual(active, compact)
 				case deckStyle:
-					a.richStyleVisual(active, compact)
+					a.richStyleVisual(hovered, active, compact)
 				case deckRadar:
 					a.richRadarVisual(active, compact)
 				case deckFM:
 					a.richFMVisual(hovered, active, compact)
 				case deckWeek:
-					a.richWeekVisual(hovered, compact)
+					a.richWeekVisual(active, compact)
 				}
 			})
 
@@ -433,25 +442,27 @@ func (a *app) deckRichCard(pg deckPage, compact func() bool) {
 
 // richDailyVisual shows a mini sleeve with a spinning vinyl record sliding out
 // on hover or while playing, plus the date pill.
-func (a *app) richDailyVisual(hovered, still, compact func() bool) {
+func (a *app) richDailyVisual(active, compact func() bool) {
 	ours := now(func() bool { o, _ := a.dailyPlaying(); return o })
 	playing := now(func() bool { _, p := a.dailyPlaying(); return p })
 	out := eased(func() float32 {
 		switch {
+		case a.motion != motionFull:
+			return 0.22
 		case ours():
 			return 1
-		case hovered():
+		case active():
 			return 0.72
 		}
 		return 0.22
 	}, ui.Animation{Spring: ui.SpringOptions{Duration: 620 * time.Millisecond, Bounce: 0.22}})
 	turn := now(func() float64 {
 		switch {
-		case still():
+		case a.motion != motionFull:
 			return 0
 		case playing():
 			return 1
-		case hovered():
+		case active():
 			return 0.16
 		}
 		return 0
@@ -482,7 +493,9 @@ func (a *app) richDailyVisual(hovered, still, compact func() bool) {
 				rec.Draw(func(p *ui.Painter, r ui.Rect) {
 					spin := &a.dailySpin
 					spin.to = turn()
-					if spin.step(p.Now(), spin.to) {
+					if a.motion != motionFull {
+						spin.speed = 0
+					} else if spin.step(p.Now(), spin.to) {
 						p.AnimationFrame()
 					}
 					drawRecord(p, r, labelBmp(), float32(spin.angle))
@@ -508,18 +521,21 @@ func (a *app) richDailyVisual(hovered, still, compact func() bool) {
 
 // richStyleVisual fans 3 style covers inside the 1:1 card on hover, with a
 // subtle quick "换风格" button at top-right.
-func (a *app) richStyleVisual(active, compact func() bool) {
+func (a *app) richStyleVisual(hovered, active, compact func() bool) {
 	spread := easedOn(active, ui.Animation{Spring: ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.25}})
 	songs := func() []music.Track { return a.style.songs.Tracks }
 
 	// Subtle quick style-picker button at top-right on hover.
-	ui.ButtonBase().Label("换风格").Tooltip("换风格").FocusRing(false).Style(
+	picker := ui.ButtonBase().Label("换风格").Tooltip("换风格").FocusRing(false).Style(
 		s.Position(s.Absolute), s.Top(10), s.Right(10), square(28), s.Radius(999), centered,
 		s.Background(s.RGBA(0, 0, 0, 0.34)), s.TextColor(white),
-		s.Opacity(0), s.When(active, s.Opacity(1)),
+		s.Opacity(0), s.When(hovered, s.Opacity(1)),
 		s.Hover(s.Background(s.RGBA(0, 0, 0, 0.52))),
-		ui.Animate(&ui.Transition{Opacity: true, Colors: true, Animation: motionHover}),
-	).OnClick(a.openStylePicker).Children(func() {
+	)
+	if a.motion != motionOff {
+		picker.Style(ui.Animate(&ui.Transition{Opacity: true, Colors: true, Animation: motionHover}))
+	}
+	picker.OnClick(a.openStylePicker).Children(func() {
 		ui.Icon(iconWand).Style(square(13))
 	})
 
@@ -658,11 +674,10 @@ func (a *app) richFMVisual(hovered, active, compact func() bool) {
 		})
 	})
 
-	showBar := func() bool { return hovered() || a.fmPlaying() != nil }
+	showBar := now(func() bool { return hovered() || a.fmPlaying() != nil })
 	ui.Box().Style(
 		s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(10), s.Height(36), centered,
-		s.Opacity(0), s.Y(6), s.When(showBar, s.Opacity(1), s.Y(0)),
-		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Snappy}),
+		a.deckReveal(showBar, s.Y(6), s.Y(0)),
 	).PassThrough(true).Children(func() {
 		by(func() bool { return a.fmPlaying() != nil }, func(activeFM bool) {
 			if !activeFM {
@@ -710,30 +725,44 @@ func (a *app) richFMVisual(hovered, active, compact func() bool) {
 
 // richWeekVisual shows the week's listening total, top song mini cover, and a
 // live 7-day bar chart that gently springs up on hover.
-func (a *app) richWeekVisual(hovered, compact func() bool) {
-	lift := easedOn(hovered, ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.25}})
-	r, current := a.deckWeekReport(time.Now())
-	secs, days, _ := a.weekHeard(r)
-	most := 1
-	for _, n := range days {
-		most = max(most, n)
+func (a *app) richWeekVisual(active, compact func() bool) {
+	lift := easedOn(active, ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.25}})
+	type data struct {
+		r           *weekReport
+		secs, today int
+		days        [7]int
+		small       bool
 	}
-	today := -1
-	if current {
-		today = weekdayOf(time.Now())
-	}
-	by(compact, func(small bool) {
+	// NetEase's minutes can arrive after the ledger, without changing r.
+	by(func() data {
+		now := time.Now()
+		r, current := a.deckWeekReport(now)
+		k := data{r: r, today: -1, small: compact()}
+		if current {
+			k.today = weekdayOf(now)
+		}
+		if len(r.songs) > 0 {
+			k.secs, k.days, _ = a.weekHeard(r)
+		}
+		return k
+	}, func(k data) {
+		r, today, days := k.r, k.today, k.days
+		if len(r.songs) == 0 {
+			return
+		}
+		a.ledgerTracks(a.weekTracks(r))
+		most := max(1, slices.Max(days[:]))
 		pad, numSz, covSz, barH, barGap := float32(12), float32(18), float32(40), float32(62), float32(6)
-		if small {
+		if k.small {
 			pad, numSz, covSz, barH, barGap = 10, 14.5, 30, 44, 4
 		}
 		ui.Column().Style(fills, s.Padding(pad, pad, pad+2, pad), s.Justify(s.SpaceBetween)).PassThrough(true).Children(func() {
 			ui.Row().Style(s.Align(s.Start), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text("本周听歌").Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(white.Alpha(0.68)), s.SingleLine(true))
-					ui.Text(weekLength(secs)).Style(s.FontSize(numSz), s.FontWeight(800), s.FontFeatures("tnum"), s.SingleLine(true))
+					ui.Text(pick2(today >= 0, "本周听歌", "上周听歌")).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(white.Alpha(0.68)), s.SingleLine(true))
+					ui.Text(weekLength(k.secs)).Style(s.FontSize(numSz), s.FontWeight(800), s.FontFeatures("tnum"), s.SingleLine(true))
 				})
-				if len(r.songs) > 0 && r.songs[0].Track.Album.ImageURL != "" {
+				if r.songs[0].Track.Album.ImageURL != "" {
 					ui.Box().Style(square(covSz), s.Shrink(0), s.Radius(8), s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Spread: -3, Color: s.RGBA(0, 0, 0, 0.4)})).Children(func() {
 						a.coverFill(func() string { return r.songs[0].Track.Album.ImageURL }, 120, 8)
 					})
