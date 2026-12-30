@@ -662,12 +662,14 @@ func Run() error {
 		})
 		a.win.OnHide(func() {
 			a.perf.event("window hidden")
+			a.endRecording()
 			a.syncDock()
 			a.privateWindowPaused()
 			a.releaseHidden(true)
 		})
 		// Shown or switched to the morning after, it shows the new day's.
 		a.win.OnFocus(func() {
+			a.redraw() // for typingKeys
 			a.readMaterial()
 			a.freshenPersonal()
 			a.syncListening(false)
@@ -675,6 +677,8 @@ func Run() error {
 			a.privateWindowFocused(time.Now())
 		})
 		a.win.OnBlur(func() {
+			a.endRecording()
+			a.redraw() // for typingKeys
 			a.privateWindowBlur(time.Now())
 			a.releaseAfter(blurDelay, eventWorth)
 		})
