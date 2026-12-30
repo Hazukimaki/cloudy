@@ -434,6 +434,9 @@ const lyricWheelRest = 600 * time.Millisecond
 func (a *app) lyricWheelOn(b ui.Element, hint string, step func(int)) {
 	b.Tooltip(hint)
 	b.OnScroll(func(ev ui.ScrollEvent) bool {
+		if a.npTabSwipeHorizontal(ev) {
+			return false
+		}
 		_, dy := ev.Distance()
 		a.lyricWheel -= dy / 100
 		if n := int(a.lyricWheel); n != 0 {

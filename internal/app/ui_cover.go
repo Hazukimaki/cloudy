@@ -124,6 +124,67 @@ func (a *app) npCover(v *npView, size func() float32) {
 	}
 	box := ui.Box().Style(square(size), s.Shrink(0), s.AlignSelf(s.Start))
 	a.npSpot.cover = a.flown(box)
+	fling := func(dir int) ui.Point {
+		cs.flung = dir
+		return ui.Point{X: -float32(dir) * coverFar * ui.Untrack(size)}
+	}
+	// Two fingers swiping across the trackpad move it as a drag does.
+	// Attached to the stationary box rather than the moving cover so the
+	// cover sliding out from under a resting pointer never drops the
+	// gesture or lets it bubble to Now Playing's tab switcher.
+	letGo := func() {
+		sz := ui.Untrack(size)
+		switch {
+		case cs.swipe < -sz*0.3:
+			cs.off.Set(fling(1))
+		case cs.swipe > sz*0.3:
+			cs.off.Set(fling(-1))
+		default:
+			cs.off.Set(ui.Point{})
+		}
+		cs.swipe, cs.decided = 0, true
+	}
+	box.OnScroll(func(ev ui.ScrollEvent) bool {
+		if a.npTabSwipeConsuming(ev) {
+			return true
+		}
+		if !ev.Precise {
+			return false
+		}
+		if cs.flung != 0 {
+			return true
+		}
+		cs.rest()
+		if ev.Momentum {
+			if cs.swipe != 0 {
+				letGo()
+			}
+			return true
+		}
+		if ev.Phase == ui.ScrollEnded || ev.Phase == ui.ScrollCanceled {
+			if cs.swipe != 0 {
+				if ev.Phase == ui.ScrollCanceled {
+					cs.off.Set(ui.Point{})
+					cs.swipe, cs.decided = 0, true
+				} else {
+					letGo()
+				}
+			}
+			return true
+		}
+		if cs.swipe == 0 && abs32(ev.DX) <= abs32(ev.DY) {
+			return true
+		}
+		cs.decided = false
+		cs.swipe -= ev.DX
+		cs.off.Set(ui.Point{X: rubber(cs.swipe, ui.Untrack(size))})
+		cs.rest = c.After(swipeRest, letGo)
+		return true
+	})
+	ui.OnCleanup(func() {
+		cs.rest()
+		cs.swipe, cs.flung = 0, 0
+	})
 	box.Children(func() {
 		ui.For(cs.slots, func(slot *coverSlot) *coverSlot { return slot }, func(slot *coverSlot) { a.npCoverSlot(slot, staying(v.tr), size, come) })
 	})
@@ -182,39 +243,6 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 		Animation: coverSwing,
 		Dragging:  dragging,
 		Shown:     shown,
-	})
-	// Two fingers swiping across the trackpad move it as a drag does.
-	letGo := func() {
-		size := ui.Untrack(size)
-		switch {
-		case cs.swipe < -size*0.3:
-			cs.off.Set(fling(1))
-		case cs.swipe > size*0.3:
-			cs.off.Set(fling(-1))
-		default:
-			cs.off.Set(ui.Point{})
-		}
-		cs.swipe, cs.decided = 0, true
-	}
-	wrap.OnScroll(func(ev ui.ScrollEvent) bool {
-		if !ev.Precise || cs.flung != 0 {
-			return false
-		}
-		cs.rest()
-		if ev.Momentum {
-			if cs.swipe != 0 {
-				letGo()
-			}
-			return cs.decided
-		}
-		if cs.swipe == 0 && abs32(ev.DX) <= abs32(ev.DY) {
-			return false
-		}
-		cs.decided = false
-		cs.swipe -= ev.DX
-		cs.off.Set(ui.Point{X: rubber(cs.swipe, ui.Untrack(size))})
-		cs.rest = c.After(swipeRest, letGo)
-		return true
 	})
 	// A tap, which a drag never is, closes the view, as the chevron does.
 	wrap.OnClick(func() {
