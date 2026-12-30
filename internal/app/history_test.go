@@ -31,11 +31,25 @@ func TestBackAndForward(t *testing.T) {
 		t.Fatalf("forward went to %+v", a.route)
 	}
 
-	// Back closes Now Playing before it leaves the page under it.
+	// Back used to close Now Playing along with its comment drawer.
 	a.pl.Cue([]music.Track{namedSong(1, "一张相片")})
 	a.nowPlaying = true
 	a.redraw()
-	tt.Frame()
+	settle(tt)
+	if err := tt.Click("评论"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.npComments {
+		t.Fatal("comments did not open")
+	}
+	tt.Key(0, ui.KeyBack)
+	settle(tt)
+	if a.npComments || !a.nowPlaying || a.route != list {
+		t.Fatalf("back with comments open: comments %v, player %v, page %+v", a.npComments, a.nowPlaying, a.route)
+	}
+
+	// The next press closes Now Playing before leaving the page under it.
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
 	if a.nowPlaying || a.route != list {

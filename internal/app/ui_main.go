@@ -440,11 +440,7 @@ func (a *app) shortcuts(root ui.Element) {
 	// F11 goes in and out of full screen from any page.
 	ui.Shortcut(0, ui.KeyF11, func() { a.setNpFull(!a.npFull) })
 	when(func() bool { return a.escape() != nil }, func() {
-		ui.Shortcut(0, ui.KeyEscape, func() {
-			if out := a.escape(); out != nil {
-				out()
-			}
-		})
+		ui.Shortcut(0, ui.KeyEscape, a.handleEscape)
 	})
 	// ⌘ and a number choose Now Playing's tab of that place.
 	when(func() bool { return a.nowPlaying && a.pl.Current() != nil }, func() {
@@ -471,6 +467,12 @@ func (a *app) shortcuts(root ui.Element) {
 		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 		a.seekKeys()
 	})
+}
+
+func (a *app) handleEscape() {
+	if out := a.escape(); out != nil {
+		out()
+	}
 }
 
 // escape is what Escape does now in the window itself, nil if nothing: the
@@ -616,11 +618,11 @@ func (a *app) load(r route) {
 	}
 }
 
-// back goes to the page before, as the back button of a mouse does, or
-// closes Now Playing, which covers the pages.
+// Back dismisses one layer of Now Playing at a time, like Escape, before
+// navigating the pages underneath.
 func (a *app) back() {
 	if a.nowPlaying {
-		a.nowPlaying = false
+		a.handleEscape()
 		return
 	}
 	if _, open := a.albumOpen(); open && a.plView.route == a.route {
