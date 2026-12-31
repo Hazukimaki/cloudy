@@ -384,6 +384,12 @@ func (p *Player) ended() {
 // its last moment sounded out.
 func (p *Player) playRound() {
 	p.heardGen = 0
+	// Come in under another song, or set to go out under one, it was shaped
+	// for that once: round again, it begins and ends as it is.
+	p.disarm()
+	if p.endFade == p.gen {
+		p.endFade, p.fadeInNext = 0, 0
+	}
 	p.out.Seek(0)
 	if p.playing {
 		p.out.Play()
@@ -408,6 +414,7 @@ func (p *Player) PlayQueueAt(tracks []music.Track, start int, from time.Duration
 
 // choose counts a choice of the listener's, once Leaving has heard of it.
 func (p *Player) choose() {
+	p.fadeInNext = 0 // for the song that was to come next, as this one ended
 	if p.Leaving != nil && p.track != nil {
 		p.Leaving()
 	}
@@ -609,7 +616,22 @@ func (p *Player) ToggleShuffle() {
 	}
 }
 
-func (p *Player) CycleRepeat() { p.repeat = (p.repeat + 1) % 3 }
+func (p *Player) CycleRepeat() {
+	p.repeat = (p.repeat + 1) % 3
+	p.stayOnSong()
+}
+
+// stayOnSong has the song playing play to its end as it is, where that is set
+// to fade into the next and the song is to go round instead.
+func (p *Player) stayOnSong() {
+	if p.repeat != RepeatOne || !p.isArmed() {
+		return
+	}
+	p.disarm()
+	if p.endFade == p.gen {
+		p.endFade, p.fadeInNext = 0, 0
+	}
+}
 
 // Current returns the track playing or loading, or nil.
 func (p *Player) Current() *music.Track { return p.track }
@@ -715,6 +737,10 @@ func (p *Player) AudioOpener() func(context.Context) (Audio, error) {
 	}
 }
 
+// Loads changes whenever a track is loaded, also the same one again, as
+// after its download broke: AudioOpener then opens another download.
+func (p *Player) Loads() int { return p.gen }
+
 // PlayOrder returns the queue's indices in play order, and where the
 // current track is among them, -1 for none.
 func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
@@ -754,6 +780,7 @@ func (p *Player) Next() {
 		p.awaitFeed()
 		return
 	}
+	p.fadeInNext = 0
 	p.load(at)
 }
 
@@ -768,6 +795,7 @@ func (p *Player) Prev() {
 	if at < 0 {
 		at = len(p.order) - 1
 	}
+	p.fadeInNext = 0
 	p.loadSkipping(at, 0, true, 0, -1)
 }
 
@@ -929,11 +957,18 @@ func (p *Player) applyGain() {
 		// the device to itself hands it sample for sample.
 		v = 1
 	}
-	g := v * v
-	if p.Normalize != nil && p.Normalize() {
-		g *= p.gain
+	p.fade.setGain(v * v * p.trackGain())
+	if t := p.tail; t != nil {
+		t.fade.setGain(v * v * t.gain) // the song before is heard still
 	}
-	p.fade.setGain(g)
+}
+
+// trackGain is the gain of the track playing: its own, if normalizing.
+func (p *Player) trackGain() float64 {
+	if p.Normalize != nil && p.Normalize() {
+		return p.gain
+	}
+	return 1
 }
 
 // normPreamp lifts normalized tracks, which NetEase brings to the quiet
@@ -1506,8 +1541,8 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 // openFailure is what kept dl's song from opening, the decoder saying err:
 // the download's own failure if it had one. A copy the source vouched for
 // with a checksum that will not open is a bad one, and another host's is
-// asked for; a format this system cannot play is no fault of the copy, and
-// is skipped as before.
+// asked for, also when it ends before its sound; a format this system cannot
+// play is no fault of the copy, and is skipped as before.
 func openFailure(dl *download, err error) error {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
@@ -1515,7 +1550,7 @@ func openFailure(dl *download, err error) error {
 		return dl.err
 	}
 	var unsupported *UnsupportedError
-	if dl.checksum != "" && !errors.As(err, &unsupported) {
+	if dl.checksum != "" && (!errors.As(err, &unsupported) || unsupported.CutShort) {
 		if u, e := url.Parse(dl.url); e == nil {
 			return &corruptStream{host: u.Hostname()}
 		}
