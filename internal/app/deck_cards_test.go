@@ -312,6 +312,177 @@ func TestDeckCardsIdleFrames(t *testing.T) {
 	}
 }
 
+// Opening daily, weekly report or FM from the home cards must not start a
+// cover flight (their pages have no header cover to land on), and returning
+// from a page without a skeleton must not replay home card entrance fades.
+func TestDeckCardsNoStrayCoverFlightAndNoRefade(t *testing.T) {
+	a := deckCardsTestApp()
+	a.sawSkeleton()
+	tt := ui.NewTester(a.view, 1280, 780)
+	defer tt.Close()
+	settle(tt)
+
+	for _, tc := range []struct {
+		label string
+		page  pageKind
+	}{
+		{"每日推荐", pageDaily},
+		{"听歌周报", pageWeek},
+		{"私人 FM", pageFM},
+	} {
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatalf("click %s: %v", tc.label, err)
+		}
+		tt.Frame()
+		if a.route.page != tc.page {
+			t.Fatalf("clicked %s: route=%v, want %v", tc.label, a.route.page, tc.page)
+		}
+		if a.flight.url != "" || a.flight.n != 0 {
+			t.Fatalf("opening %s started a stray cover flight: %+v", tc.label, a.flight)
+		}
+		if a.mk.hasSkeleton && a.mk.skeleton == (route{page: pageHome}) {
+			t.Fatalf("opening %s left home skeleton state active", tc.label)
+		}
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+		a.back()
+		a.redraw()
+		tt.Frame()
+		if a.route.page != pageHome {
+			t.Fatalf("back from %s did not return home: %v", tc.label, a.route.page)
+		}
+		if a.flight.url != "" || a.flight.n != 0 {
+			t.Fatalf("backing out of %s started a stray cover flight: %+v", tc.label, a.flight)
+		}
+		if a.mk.hasSkeleton {
+			t.Fatalf("returning from %s re-enabled skeleton card entrance", tc.label)
+		}
+		settle(tt)
+	}
+}
+
+// Returning from 私人雷达 opened via the top deck card must fly back to the top
+// card's inner cover rather than being hijacked by the lower radar section.
+func TestDeckCardsRadarReturnTargetsTopCard(t *testing.T) {
+	a := deckCardsTestApp()
+	a.settings.HomeOrder = []string{"radar", "daily", "charts", "playlists"}
+	ref := accountRef(radars[0].id)
+	a.playlists[ref] = &music.Playlist{
+		ID:       ref.ID,
+		Name:     "从《Rotaeno》听起|私人雷达",
+		ImageURL: "radar-0",
+		Tracks:   []music.Track{fixtureTrack(11, music.Track{Name: "Rotaeno", Duration: 180000, Album: music.Album{ImageURL: "radar-0"}})},
+	}
+	tt := ui.NewTester(a.view, 1280, 960)
+	defer tt.Close()
+	settle(tt)
+
+	topCard, ok := tt.Find("私人雷达")
+	if !ok {
+		t.Fatal("missing top 私人雷达 card")
+	}
+	tt.ClickAt(topCard.Center())
+	tt.Frame()
+	if a.route.page != pagePlaylist || a.route.ref != ref {
+		t.Fatalf("did not open radar playlist: %+v", a.route)
+	}
+	if a.flight.url != "radar-0" || a.flight.tag != "deck-radar" {
+		t.Fatalf("unexpected forward flight: %+v", a.flight)
+	}
+	if a.flight.from.W >= topCard.W {
+		t.Fatalf("forward flight used outer card (%v) instead of inner cover inside %v", a.flight.from, topCard)
+	}
+	settle(tt)
+
+	a.back()
+	a.redraw()
+	tt.Frame()
+	tt.Frame()
+	if !a.flight.back || a.flight.tag != "deck-radar" || !a.flight.to.Valid() {
+		t.Fatalf("expected return flight to top radar card, got %+v", a.flight)
+	}
+	land := a.flight.to.LayoutBounds()
+	if land.Y < topCard.Y || land.Y+land.H > topCard.Y+topCard.H || land.W >= topCard.W {
+		t.Fatalf("return flight landed at %v, outside top radar card %v", land, topCard)
+	}
+	settle(tt)
+	if a.flight.url != "" {
+		t.Fatalf("return flight did not finish: %+v", a.flight)
+	}
+
+	// Opening 私人雷达 from the lower radar section must fly back to that lower
+	// card rather than the top deck card.
+	var lowerCard ui.Rect
+	for _, n := range tt.AccessAll() {
+		if n.Role == ui.RoleButton && n.Name == "私人雷达" && n.Bounds.Y > topCard.Y+topCard.H {
+			lowerCard = n.Bounds
+			break
+		}
+	}
+	if lowerCard.W == 0 {
+		t.Fatal("missing lower radar section 私人雷达 card")
+	}
+	tt.ClickAt(lowerCard.Center())
+	tt.Frame()
+	if a.route.page != pagePlaylist || a.flight.tag != "" {
+		t.Fatalf("unexpected lower radar forward flight: route=%+v flight=%+v", a.route, a.flight)
+	}
+	settle(tt)
+	a.back()
+	a.redraw()
+	tt.Frame()
+	tt.Frame()
+	if !a.flight.back || a.flight.tag != "" || !a.flight.to.Valid() {
+		t.Fatalf("expected return flight to lower radar card, got %+v", a.flight)
+	}
+	lowerLand := a.flight.to.LayoutBounds()
+	if lowerLand.Y < lowerCard.Y || lowerLand.Y+lowerLand.H > lowerCard.Y+lowerCard.H {
+		t.Fatalf("lower radar return landed at %v, outside lower card %v", lowerLand, lowerCard)
+	}
+	settle(tt)
+}
+
+// Returning from 风格推荐 opened via the top deck card flies back to the front
+// cover inside the card, even after the picked style changes on the page.
+func TestDeckCardsStyleReturnTargetsFrontCover(t *testing.T) {
+	a := deckCardsTestApp()
+	tt := ui.NewTester(a.view, 1280, 780)
+	defer tt.Close()
+	settle(tt)
+
+	card, ok := tt.Find("风格推荐")
+	if !ok {
+		t.Fatal("missing 风格推荐 card")
+	}
+	tt.ClickAt(card.Center())
+	tt.Frame()
+	if a.route.page != pageStyle {
+		t.Fatalf("did not open style page: %+v", a.route)
+	}
+	if a.flight.url != "style-0" || a.flight.tag != "deck-style" {
+		t.Fatalf("unexpected style forward flight: %+v", a.flight)
+	}
+	settle(tt)
+
+	// Switch the style's first cover before returning.
+	a.style.songs.Tracks[0].Album.ImageURL = "style-1"
+	a.redraw()
+	tt.Frame()
+
+	a.back()
+	a.redraw()
+	tt.Frame()
+	tt.Frame()
+	if !a.flight.back || a.flight.url != "style-1" || a.flight.tag != "deck-style" || !a.flight.to.Valid() {
+		t.Fatalf("expected return flight to updated style cover, got %+v", a.flight)
+	}
+	land := a.flight.to.LayoutBounds()
+	if land.Y < card.Y || land.Y+land.H > card.Y+card.H || land.W >= card.W {
+		t.Fatalf("style return flight landed at %v, outside card %v", land, card)
+	}
+	settle(tt)
+}
+
 // TestDeckCardsLookFrames saves rest, hover, 1080px, and edit-popover frames
 // into NM_FRAMES for visual inspection.
 func TestDeckCardsLookFrames(t *testing.T) {
@@ -375,5 +546,53 @@ func TestDeckCardsLookFrames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// Mid-flight return from 私人雷达 (must land on top card center, not lower radar section)
+	// and enter/return of 听歌周报 (no floating cover flash).
+	{
+		a := deckCardsTestApp()
+		a.settings.HomeOrder = []string{"radar", "daily", "charts", "playlists"}
+		ref := accountRef(radars[0].id)
+		a.playlists[ref] = &music.Playlist{
+			ID:       ref.ID,
+			Name:     "从《Rotaeno》听起|私人雷达",
+			ImageURL: "radar-0",
+			Tracks:   []music.Track{fixtureTrack(11, music.Track{Name: "Rotaeno", Duration: 180000, Album: music.Album{ImageURL: "radar-0"}})},
+		}
+		tt := ui.NewTester(a.view, 1280, 860)
+		settle(tt)
+		saveAt := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r, ok := tt.Find("私人雷达"); ok {
+			tt.ClickAt(r.Center())
+			settle(tt)
+			a.back()
+			a.redraw()
+			tt.Frame()
+			tt.Frame()
+			tt.Advance(180 * time.Millisecond)
+			tt.Frame()
+			saveAt("deck-radar-return-mid.png")
+			settle(tt)
+			saveAt("deck-radar-return-end.png")
+		}
+		if err := tt.Click("听歌周报"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+		saveAt("deck-week-enter-mid.png")
+		tt.Close()
 	}
 }

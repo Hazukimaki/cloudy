@@ -34,14 +34,15 @@ const (
 
 // motionKit is what the motion of the app keeps.
 type motionKit struct {
-	skeleton route      // the page whose skeleton showed last
-	gear     ui.Element // the settings' gear, for the motion scene
-	cards    int        // the cards made so far at once, which come in one after another
-	cardsAt  time.Time  // when the last of them was
-	comments time.Time  // when the comments last showed a skeleton, which what comes fades in over
-	segAt    ui.Rect    // the segment chosen last, for what grows out of it (themeReveal)
-	pressed  growKeep   // the control clicked last that may open a dialog: a menu's row, a chip, a settings button
-	grows    map[string]*growKeep
+	skeleton    route      // the page whose skeleton showed last
+	hasSkeleton bool       // whether skeleton is set for the current visit
+	gear        ui.Element // the settings' gear, for the motion scene
+	cards       int        // the cards made so far at once, which come in one after another
+	cardsAt     time.Time  // when the last of them was
+	comments    time.Time  // when the comments last showed a skeleton, which what comes fades in over
+	segAt       ui.Rect    // the segment chosen last, for what grows out of it (themeReveal)
+	pressed     growKeep   // the control clicked last that may open a dialog: a menu's row, a chip, a settings button
+	grows       map[string]*growKeep
 }
 
 // growKeep is what a pane growing out of what opened it keeps: what that
@@ -463,14 +464,17 @@ func (a *app) enters(el ui.Element, from came, anim ui.Animation) {
 
 // sawSkeleton notes that the page showed its skeleton: its content fades
 // in over where it was (loadedIn).
-func (a *app) sawSkeleton() { a.mk.skeleton = a.route }
+func (a *app) sawSkeleton() {
+	a.mk.skeleton = a.route
+	a.mk.hasSkeleton = true
+}
 
 // loadedIn fades el, a part of a page's content, in over the skeleton it
 // replaces, order of the parts after the first, a beat each: the title,
 // then what is under it, then its buttons. A page whose content was there
 // as it opened, as kept from before, shows it at once.
 func (a *app) loadedIn(el ui.Element, order int) ui.Element {
-	if a.mk.skeleton == a.route {
+	if a.mk.hasSkeleton && a.mk.skeleton == a.route {
 		anim := motionLand
 		anim.Delay = time.Duration(order) * 40 * time.Millisecond
 		a.enters(el, came{y: 4, fade: true}, anim)
@@ -518,7 +522,7 @@ func (a *app) indexOrPlay(n func() string, hovered func() bool, ink, faint s.Col
 // of a page's head: the first dozen one after another, the rest with the
 // twelfth.
 func (a *app) cardIn(el ui.Element) ui.Element {
-	if a.mk.skeleton == a.route {
+	if a.mk.hasSkeleton && a.mk.skeleton == a.route {
 		anim := motionLand
 		anim.Delay = time.Duration(min(a.nextCard(), 12)) * 18 * time.Millisecond
 		a.enters(el, came{y: 6, fade: true}, anim)
